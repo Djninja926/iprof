@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "iprof"
+version = "0.1.0"
+description = "Stage-level inference profiling harness for multiplexed LLM workloads"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Apia" }]
+license = { text = "MIT" }
+dependencies = [
+    # Core deps that must be present on every install. Everything hardware-specific
+    # is optional so the package installs on any dev machine.
+    "psutil>=5.9",
+    "pyarrow>=14",
+    "tomli>=2.0 ; python_version<'3.11'",
+]
+
+[project.optional-dependencies]
+# NVIDIA GPU support. Optional because iprof should install on CPU-only dev boxes.
+nvidia = ["nvidia-ml-py>=12.535"]
+# AMD GPU support. amdsmi is the current binding (ships with ROCm); pyrsmi is the
+# older fallback. Both are optional for the same reason as nvidia.
+amd = ["amdsmi>=6.0 ; platform_system=='Linux'"]
+# PyTorch integration (Tier 1 CUPTI/rocprof collectors). Also optional; a plugin
+# author might use TensorFlow, JAX, or a hand-rolled workload.
+torch = ["torch>=2.1"]
+dev = ["pytest>=7", "ruff>=0.1"]
+# Meta-extras for common installs.
+standard = ["iprof[nvidia,torch]"]
+standard-amd = ["iprof[amd,torch]"]
+
+[project.scripts]
+iprof = "iprof.core.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
