@@ -248,6 +248,8 @@ def _probe_pmu() -> tuple[bool, str]:
 def _probe_ebpf() -> tuple[bool, str]:
     """Trivial check: we can't actually load a BPF program at probe time without side
     effects. Approximate by checking capabilities/root; a real load happens later."""
+    if not hasattr(os, "geteuid"):
+        return False, "eBPF is Linux-only (os.geteuid unavailable on this platform)"
     if os.geteuid() != 0:
         return False, "eBPF program loading typically requires root or CAP_BPF"
     return True, ""

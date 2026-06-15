@@ -1,0 +1,75 @@
+# Learning Log
+
+Notes on what I am learning as we build `iprof`, plus hardware quirks and mistakes from v1 that we are trying not to repeat.
+
+---
+
+## Things that tripped us up in v1 (and why the new design fixes them)
+
+### 1. Reserved VRAM is not the working set
+In v1, VRAM usage always showed up as ~13.95 GB no matter what the pipeline was doing. That happened because `nvidia-smi` and PyTorch's caching allocator report reserved memory (the big pool the framework grabs up front), not the bytes actually allocated by tensors.
+- Example: a model might allocate 5.2 GB for weights and 0.6 GB for KV cache, while vLLM or PyTorch reserves 14 GB from the driver. If you feed 14 GB into a co-location check on a 16 GB T4, you will conclude nothing else fits, even though 8+ GB is actually unused inside that pool.
+- Takeaway: record `memory_allocated` (high-water mark and delta), `memory_reserved` (so we can see fragmentation), KV cache bytes separately, and NVML device totals for allocations made outside PyTorch (like FAISS or NVDEC).
+
+### 2. System-wide host RAM measures your neighbors, not your job
+On shared rental boxes, v1 reported ~100 GB of RAM usage. That was the whole machine, including other tenants. Every host metric (CPU time, RSS, page faults, disk I/O) has to come from per-process counters (`psutil.Process(pid)`, `/proc/<pid>/stat`, `/proc/<pid>/io`).
+
+### 3. Integrating GPU utilization % is not energy
+NVML's GPU utilization number only tells you what fraction of recent sample windows had at least one kernel running. A single tiny kernel keeping 2 SMs busy can register as 100% utilization while drawing 70 W instead of 350 W. Integrating that percentage over time has no physical units.
+- Fix: read `nvmlDeviceGetTotalEnergyConsumption` (cumulative millijoules since driver load) at stage start and end and subtract. On consumer AMD GPUs that lack an accumulator, fall back to trapezoidal integration of sampled watts and tag the row so we know it was integrated.
+
+### 4. Batch size 1 hides everything under kernel launch overhead
+In v1 RAG runs at batch size 1, all four RAGO paradigms looked almost identical at ~16% GPU utilization. The kernels were so tiny that the GPU spent most of its time sitting idle waiting for the CPU to launch the next kernel.
+- Fix: sweep batch size, and in Tier 1 (CUPTI) explicitly measure GPU idle gaps between kernels so we can tell "waiting on CPU launch" apart from "blocked on an external vector DB call."
+
+### 5. Linux page cache makes warm storage runs look free
+If you read a 4 GB model file twice, the first run hits disk and the second run reads straight from Linux page cache in RAM. Reading only syscall bytes (`rchar` in `/proc/<pid>/io`) makes both runs look like 4 GB of disk I/O; reading only block bytes (`read_bytes`) makes the second run look like 0 bytes.
+- Fix: record both `rchar`/`wchar` and `read_bytes`/`write_bytes`. Their ratio gives the page cache hit rate, and the manifest records whether the cache was cold or warm.
+
+---
+
+## Hardware and OS details to keep in mind
+
+- **Consumer GPUs vs. datacenter GPUs**: An RTX 4090 is fast, but GeForce drivers lock down DCGM profiling fields and full Nsight Compute metric sets, and consumer cards do not support MIG. Rental VMs also hide RAPL (CPU/DRAM energy), CPU PMU counters (IPC), uncore memory bandwidth, and eBPF. That is why `iprof` probes capabilities at startup and logs what was missing instead of crashing.
+- **PCIe link speed lies unless you check it**: Rental hosts often wire a Gen4 x16 card into a Gen3 x8 slot. Moving 1 GB over Gen4 x16 (~31.5 GB/s peak) looks cheap; over Gen3 x8 (~7.9 GB/s peak) it takes 4x longer. Always log the negotiated link generation and width in `manifest.json`.
+- **Windows dev vs. Linux nodes**: Local development happens on Windows, where `/proc/<pid>/io`, `/proc/<pid>/stat`, RAPL, and `os.geteuid()` do not exist. Keeping hardware and Linux dependencies optional and fail-soft lets us write and test the core harness, schema, and analysis code locally before running on T4/4090/A100 Linux nodes.
+- **Baseline sanity check (Phi-2 on T4 via vLLM)**: Earlier lab measurements saw roughly a 62x per-token gap between compute-bound prefill (~86% GEMM) and memory-bound decode (~93% GEMV). Reproducing that result is our end-to-end check that the new profiler actually works.
+
+---
+
+## Phase 1 notes (Schema, Manifest & Core Polish)
+
+### 6. Why Parquet needs an explicit schema instead of type inference
+When `stages.parquet` is written on a CPU-only machine, every GPU column (`gpu_energy_j`, `gpu_dram_bytes`, `gpu_device_used_bytes`) is `None` in every row.
+- Example: if you hand those Python dicts directly to `pyarrow.Table.from_pylist(rows)` with no schema, PyArrow looks at `[None, None, None]` and assigns column type `null`. Later, when you combine that file with a T4 run where `gpu_energy_j` is `float64`, the table merge fails with a schema mismatch.
+- Fix: define explicit PyArrow schemas (`STAGES_SCHEMA`, `KERNELS_SCHEMA`, `TRANSFERS_SCHEMA`, `TIMESERIES_SCHEMA`, `GAPS_SCHEMA`) where every optional metric has its real physical type (`float64`, `int64`, `int32`) and `nullable=True`. Also default `gpu_vendor` to `Vendor.NONE` (stored as `"none"`), so the vendor column is never null.
+- Another small catch: `0.0` and `None` mean completely different things. In a short 2 ms tokenization stage, `cpu_system_s = 0.0` means zero kernel CPU time was measured, while `gpu_energy_j = None` means no GPU energy collector ran. Explicit nullable columns keep both distinct all the way through Parquet round-trips.
+
+### 7. Why `manifest.json` captures hardware state at run time
+Two runs of the exact same model script can give different throughput numbers for reasons that never show up in `stages.parquet`:
+- Example: a rental box puts an RTX 4090 in a PCIe Gen3 x8 slot instead of Gen4 x16, or caps the GPU power limit at 300 W instead of 450 W, or leaves model weights warm in the Linux page cache from a previous run.
+- Fix: `Run.__exit__` writes `manifest.json` beside the Parquet files with the git commit, config hash, host CPU/NUMA layout, GPU model, driver/CUDA versions, negotiated PCIe link gen/width, enforced power limit, starting SM/memory clocks, page cache state, sharing mode, capability probe reasons, and active/disabled collectors.
+
+### 8. Two-gate collector activation (tier gate before capability gate)
+Checking only capabilities is not enough. On a Linux GPU box where `torch` + CUDA are installed, `Capability.CUPTI` is present even during a Tier 0 run. If a caller passes the full collector list into a Tier 0 run, a missing tier check would turn on `torch.profiler` and inflate launch-bound timings. Putting `min_tier` on `Collector` and checking `cls.min_tier.value > self.ctx.tier.value` first guarantees Tier 0 stays counters-only.
+
+---
+
+## Phase 2 notes (Tier 0 Collectors & Sampling Framework)
+
+### 9. Why short stages get `None` from a background sampler
+A background thread polling NVML every 20 ms takes readings at t = 0 ms, 20 ms, 40 ms. If a tokenization stage runs from t = 5 ms to t = 7 ms (2 ms long), zero samples land inside its `[start_ns, end_ns]` window.
+- If you write `0` for `gpu_sm_clock_avg_mhz` or `gpu_temp_max_c`, downstream analysis thinks the GPU froze at 0 MHz and 0 C.
+- Instead, `SamplingCollector` checks `len(window) == 0`, skips `_aggregate_samples`, leaves all sampled fields as `None`, and sets `sample_count = 0` so analysis knows no samples landed in that stage.
+
+### 10. Two NVML quirks that quietly corrupt profiles if missed
+- **Idle bit in throttle reasons**: `nvmlDeviceGetCurrentClocksThrottleReasons` sets bit `0x1` (`gpu_idle`) whenever the GPU has no active work. Counting any nonzero mask as throttling would flag every CPU-only stage as 100% throttled. We only count real slowdown bits (`sw_power_cap`, `hw_slowdown`, `sw_thermal_slowdown`, `hw_thermal_slowdown`, `hw_power_brake_slowdown`, `sync_boost`).
+- **PCIe RX vs. TX direction**: NVML reports PCIe throughput from the GPU's perspective, not the host's. `NVML_PCIE_UTIL_RX_BYTES` is bytes received by the GPU (Host-to-Device, H2D). `NVML_PCIE_UTIL_TX_BYTES` is bytes transmitted by the GPU (Device-to-Host, D2H). Swapping those flips model-loading H2D traffic into D2H.
+
+### 11. RAPL microjoule wraparound math
+Intel and AMD RAPL sysfs counters (`energy_uj`) are 32-bit accumulators that roll back to 0 once they pass `max_energy_range_uj` (often every 1 to 5 minutes under heavy load).
+- Example: `max_energy_range_uj = 1,000,000`, stage starts at `950,000` uJ, counter rolls past 1,000,000, and stage ends at `150,000` uJ.
+- Naive subtraction gives `-800,000` uJ. With rollover math `(max_range - start) + end = (1,000,000 - 950,000) + 150,000 = 200,000` uJ (0.2 J).
+
+### 12. PyTorch allocator stats + NVML device VRAM together
+During a prefill stage, PyTorch might have `4.5 GB` allocated by tensors, `5.2 GB` high-water mark during attention activations, and `7.0 GB` reserved in its caching pool. Meanwhile NVML reports `9.5 GB` used on the device because a 2.5 GB FAISS index or NVDEC surface lives outside PyTorch. Recording all four numbers (`gpu_alloc_high_water_bytes`, `gpu_alloc_delta_bytes`, `gpu_reserved_bytes`, `gpu_device_used_bytes`) lets us see working set, pool fragmentation, and non-PyTorch allocations at the same time.

@@ -1,0 +1,113 @@
+# Progress Tracker
+
+Current status against the design doc milestones (Section 14 of `docs/InferenceProfilingHarness_Design.md`) and the 8-phase build plan.
+
+Last updated: 2026-12-31
+
+---
+
+## Overall Milestone Summary
+
+| Milestone | Scope | Status |
+|---|---|---|
+| **M1** | Instrumentation core (collectors, probe, runner, schema, manifest, sweep, CLI) | In progress (~60%, Phases 1 & 2 / M1a-M1b complete) |
+| **M2** | Synthetic validation suite (compute, bandwidth, energy, roofline, timing, overhead) | Not started |
+| **M3** | Base LLM workload plugin (Phi-2 via vLLM / PyTorch, reproduce ~62x prefill/decode gap) | Not started |
+| **M4** | RAG workload plugin (full stage decomposition + 4 RAGO paradigm configs) | Not started |
+| **M5** | RAG characterization sweep (batch, index, context, candidate grids) | Not started |
+| **M6** | Multimodal LLM workload plugin (single-file modularity gate + NVDEC) | Not started |
+| **M7** | Offline analysis suite (roofline, gaps, headroom, complementarity) & co-location experiment | Not started |
+| **M8** | Documentation, results write-up, and lab handoff | Not started |
+
+---
+
+## What Is Already Built
+
+- `src/iprof/core/types.py`: `Phase`, `Vendor`, `Tier`, `Capability` (18 capabilities), `StageRecord`, `RunContext`.
+- `src/iprof/core/probe.py`: fail-soft environment capability probe + `to_manifest_dict()`.
+- `src/iprof/core/runner.py`: `Run` and `stage()` context manager, LIFO teardown, capability gating.
+- `src/iprof/collectors/base.py`: `Collector`, `IntervalCollector`.
+- `src/iprof/collectors/psutil_process.py`: user/sys CPU, context switches, RSS, minor/major page faults.
+- `src/iprof/collectors/gpu_energy.py` (+ `nvml_energy.py` shim): `GpuEnergyCollector`, `NvidiaEnergyCollector`, `AmdEnergyCollector`.
+- `tests/test_smoke.py`: 5 CPU-only smoke tests.
+- `.gitignore`: ignores `docs/InferenceProfilingHarness_Design.md` and `docs/AGENTS.md`.
+- Git `origin`: updated to `https://github.com/Djninja926/iprof.git`.
+
+---
+
+## Known Gaps and Fixes Identified Before Phase 1
+
+1. **`StageRecord` gaps (`src/iprof/core/types.py`)**:
+   - Add `gpu_device_used_bytes` (NVML device VRAM), `gpu_sm_clock_avg_mhz`, `gpu_mem_clock_avg_mhz`, `gpu_temp_max_c`, `host_pinned_bytes`, `batch_size`, `input_tokens`, `output_tokens`, `sample_count`, and raw counter deltas so derived metrics can be recomputed offline.
+   - Fix `gpu_vendor` default from `None` to `Vendor.NONE`.
+   - Add typed child record dataclasses: `KernelRecord`, `TransferRecord`, `TimeseriesSample`, `GapRecord`.
+2. **Tier gating (`src/iprof/collectors/base.py`)**:
+   - Add `min_tier: ClassVar[Tier] = Tier.TIER_0` to `Collector` so Tier 0 runs never activate Tier 1/2 tracing collectors.
+3. **Run artifact writing (`src/iprof/core/runner.py`)**:
+   - Pass full `ProbeResult` (including absent `reasons`) into `RunContext`/`Run`.
+   - Collect child records from collectors (`kernels`, `transfers`, `timeseries`, `gaps`) and flush `manifest.json` + Parquet tables on `Run.__exit__`.
+4. **Short-stage sampling edge case**:
+   - When `SamplingCollector` captures 0 samples inside a short stage (`[start_ns, end_ns]`), leave sampled fields as `None` (never `0`) and record `sample_count`.
+5. **CUPTI clock alignment & vLLM profiling**:
+   - Annotate stages with `torch.profiler.record_function("iprof::stage::<name>::<rep>")` and join CPU launch ops to GPU kernels/memcpys via `Correlation` IDs instead of comparing raw monotonic vs. CUPTI timestamps.
+   - Support both vLLM mode (`enable_chunked_prefill=False`, explicit prefill/decode passes, ingesting `VLLM_TORCH_PROFILER_DIR` traces) and single-process PyTorch/HF KV-cache mode, plus a CUDA kernel classifier (`GEMM`, `GEMV`, `attention`, `norm`, `elementwise`, `copy`).
+6. **Hardware peak registry & analytical roofline**:
+   - Add a hardware peak table (T4, RTX 4090, A100, H100, MI250X, MI300X, PCIe Gen3/4/5) plus analytical transformer FLOP/byte calculations so roofline analysis works even on T4/4090 GPUs where DCGM/ncu counters are restricted.
+7. **Complementarity missing-dimension policy**:
+   - Compute cosine similarity and bandwidth contention only across dimensions observed for both stages; always report `coverage` and `missing_dims`.
+8. **Small cleanups**:
+   - Guard `os.geteuid()` in `src/iprof/core/probe.py` (`_probe_ebpf`) for Windows.
+   - Update `README.md` capability count (12 -> 18) and docs references.
+
+---
+
+## 8-Phase Implementation Roadmap
+
+### Phase 1: Schema, Manifest & Core Polish (M1a) - COMPLETE
+- [x] Clean up leftover `docs/agent.md` and fix NTFS uppercase casing on `DECISIONS.md`, `LEARNING.md`, `PROGRESS.md` (verified clean on disk)
+- [x] Set up local `.venv` and `pip install -e ".[dev]"`; verify existing `tests/test_smoke.py` passes
+- [x] Fix `_probe_ebpf` Windows guard in `src/iprof/core/probe.py`
+- [x] Extend `src/iprof/core/types.py` (`StageRecord` additions, `Vendor.NONE` default, `KernelRecord`, `TransferRecord`, `TimeseriesSample`, `GapRecord`)
+- [x] Add `min_tier` gating to `Collector` (`src/iprof/collectors/base.py`) and `Run` (`src/iprof/core/runner.py`)
+- [x] Build `src/iprof/schema/` (`manifest.py` + `parquet.py` writers and readers for `stages`, `kernels`, `transfers`, `timeseries`, `gaps`)
+- [x] Wire `Run.__exit__` to emit `manifest.json` and Parquet tables into `output_dir`, with full unit tests (`tests/test_schema_and_core.py`, 13/13 passing)
+
+### Phase 2: Tier 0 Collectors & Sampling Framework (M1b) - COMPLETE
+- [x] Implement `SamplingCollector` base class in `src/iprof/collectors/base.py` (background thread, `[start_ns, end_ns]` slicing, 0-sample `None` preservation, `sample_count`)
+- [x] `ProcIoCollector` (`src/iprof/collectors/proc_io.py`: `/proc/<pid>/io` syscall vs. block bytes and counts)
+- [x] `NetworkCollector` (`src/iprof/collectors/network.py`: `psutil` bytes sent/recv, `/proc/net/snmp` TCP retransmits, `measure_net_blocked` helper)
+- [x] `NvidiaGpuMemoryCollector` / `AmdGpuMemoryCollector` (`src/iprof/collectors/gpu_memory.py`: PyTorch allocator HWM/delta/reserved + NVML/amdsmi device VRAM)
+- [x] `NvmlSamplingCollector` / `AmdSamplingCollector` (`src/iprof/collectors/gpu_sampling.py`: power, SM/mem clocks, temp, throttle bitmask filtering, NVDEC/NVENC, PCIe H2D/D2H)
+- [x] `RaplCollector` (`src/iprof/collectors/rapl.py`: multi-socket CPU package + DRAM joules with counter wraparound handling)
+- [x] `CpuSamplingCollector` & `PerfPmuCollector` (`src/iprof/collectors/cpu_sampling.py`: process active cores + Linux `perf_event_open` cycles/instructions/IPC)
+- [x] Unit tests (`tests/test_tier0_collectors.py`, 27/27 total tests passing on Windows)
+
+### Phase 3: Tier 1 CUPTI Tracer & Idle-Gap Analyzer (M1c)
+- [ ] `CuptiCollector` (`torch.profiler` + `record_function` stage spans + Chrome trace dump to `raw/`)
+- [ ] Chrome trace parser extracting `kernels.parquet` and `transfers.parquet` (H2D/D2H, pinned vs. pageable) via `Correlation` IDs
+- [ ] Idle-gap builder emitting `gaps.parquet` (launch latency vs. host CPU vs. I/O/network blocked vs. unattributed)
+
+### Phase 4: Tier 2 Nsight Compute, Plugin Contract, Sweep Runner & CLI (M1d)
+- [ ] `NcuCollector` (targeted hot-kernel filter + CSV/report parser for FLOPs, DRAM bytes, L2 hit rate, occupancy, warp stalls)
+- [ ] `WorkloadPlugin` base class (`src/iprof/workloads/base.py`)
+- [ ] TOML config loader + resumable grid sweep runner (`src/iprof/core/config.py`, `src/iprof/core/sweep.py`)
+- [ ] `iprof` CLI (`src/iprof/core/cli.py`: `probe`, `run`, `analyze`, `validate`)
+
+### Phase 5: Offline Analysis Engine (M7 core)
+- [ ] Hardware specs registry (`src/iprof/analysis/hardware.py`)
+- [ ] CUDA kernel classifier (`GEMM`, `GEMV`, `attention`, `norm`, `elementwise`, `copy`)
+- [ ] Roofline placement (measured + analytical cross-check)
+- [ ] Mechanistic bottleneck corroboration & per-stage headroom
+- [ ] 8-axis resource vector normalization & complementarity scorer (admissibility + orthogonality + bandwidth contention penalty + `coverage`)
+
+### Phase 6: Validation Suite & Phi-2 Control Workload (M2 + M3)
+- [ ] Synthetic validation suite (GEMM, D2D copy, steady power, roofline ridge separation, timing, Tier 0/1/2 overhead)
+- [ ] `src/iprof/workloads/base_llm.py` (Phi-2 via vLLM + PyTorch/HF paths, prefill vs. decode ~62x gap, ~86% GEMM vs. ~93% GEMV verification)
+
+### Phase 7: RAG & Multimodal Plugins (M4 + M5 + M6)
+- [ ] `src/iprof/workloads/rag.py` (full offline + online stages + 4 RAGO paradigm TOML configs + sweep configs)
+- [ ] `src/iprof/workloads/multimodal.py` (single-file plugin passing zero-harness-edit modularity gate, NVDEC media decode)
+
+### Phase 8: Co-location Experiment Runner & Handoff (M7 + M8)
+- [ ] Dual-process synchronized co-location runner (time-slicing, CUDA MPS, MIG) + predicted vs. actual slowdown and p95/p99 tail latency report
+- [ ] Update `README.md`, plugin authoring guide, and reproduction runbook

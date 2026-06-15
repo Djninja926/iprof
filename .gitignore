@@ -23,3 +23,7 @@ Thumbs.db
 /tmp/iprof/
 runs/
 *.parquet
+
+# Local docs (not pushed to GitHub)
+docs/InferenceProfilingHarness_Design.md
+docs/AGENTS.md

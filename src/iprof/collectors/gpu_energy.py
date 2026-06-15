@@ -116,6 +116,7 @@ class GpuEnergyCollector(IntervalCollector):
         record.gpu_energy_j = delta_j
         duration_s = (end.wall_ns - start.wall_ns) / 1e9
         if duration_s > 0:
+            record.gpu_energy_window_s = duration_s
             record.gpu_avg_power_w = delta_j / duration_s
 
 

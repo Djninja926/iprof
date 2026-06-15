@@ -8,18 +8,17 @@ Design doc: `InferenceProfilingHarness_Design.md`.
 
 ## Status
 
-M1 skeleton in place:
-- Capability probe (`iprof.core.probe`) with 12 capabilities, fail-soft.
-- Collector base classes (`iprof.collectors.base`), interval and sampling variants.
-- Run runner with stage context manager (`iprof.core.runner`).
+M1a core in place:
+- Capability probe (`iprof.core.probe`) with 18 capabilities, fail-soft across Linux/Windows and NVIDIA/AMD.
+- Collector base classes (`iprof.collectors.base`) with `min_tier` gating (`TIER_0`, `TIER_1`, `TIER_2`).
+- Run runner with stage context manager (`iprof.core.runner`) that flushes `manifest.json` and Parquet tables on exit.
+- Schema module (`iprof.schema`): explicit PyArrow schemas and Parquet readers/writers for `stages`, `kernels`, `transfers`, `timeseries`, and `gaps`, plus fail-soft `manifest.json` hardware/environment capture.
 - Reference collectors:
   - `PsutilProcessCollector`: user/system CPU, RSS delta, context switches, page faults.
-  - `NvmlEnergyCollector`: exact joules from NVML total-energy counter, plus avg power.
-- Smoke tests passing on CPU-only environments.
+  - `NvidiaEnergyCollector` / `AmdEnergyCollector`: exact joules from NVML/ROCm energy counters (with power-integration fallback on consumer AMD), plus avg power.
+- CPU-runnable test suite passing (`tests/test_smoke.py`, `tests/test_schema_and_core.py`).
 
-Not yet built: Parquet schema writers, manifest, config loader, CLI, remaining
-collectors (CUPTI, DCGM, RAPL, proc/io storage, network, sampling collectors for
-power/clocks/throttle), analysis (roofline, complementarity scoring).
+Not yet built: `SamplingCollector`, remaining Tier 0/1/2 collectors (CUPTI, Nsight Compute, RAPL, `/proc/<pid>/io`, network, VRAM, NVML sampling), config loader, sweep runner, CLI, workload plugins, and offline analysis (roofline, complementarity scoring).
 
 ## Install
 
