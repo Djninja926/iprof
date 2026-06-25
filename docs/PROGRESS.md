@@ -10,7 +10,7 @@ Last updated: 2026-12-31
 
 | Milestone | Scope | Status |
 |---|---|---|
-| **M1** | Instrumentation core (collectors, probe, runner, schema, manifest, sweep, CLI) | In progress (~60%, Phases 1 & 2 / M1a-M1b complete) |
+| **M1** | Instrumentation core (collectors, probe, runner, schema, manifest, sweep, CLI) | In progress (~80%, Phases 1-3 / M1a-M1c complete) |
 | **M2** | Synthetic validation suite (compute, bandwidth, energy, roofline, timing, overhead) | Not started |
 | **M3** | Base LLM workload plugin (Phi-2 via vLLM / PyTorch, reproduce ~62x prefill/decode gap) | Not started |
 | **M4** | RAG workload plugin (full stage decomposition + 4 RAGO paradigm configs) | Not started |
@@ -82,10 +82,11 @@ Last updated: 2026-12-31
 - [x] `CpuSamplingCollector` & `PerfPmuCollector` (`src/iprof/collectors/cpu_sampling.py`: process active cores + Linux `perf_event_open` cycles/instructions/IPC)
 - [x] Unit tests (`tests/test_tier0_collectors.py`, 27/27 total tests passing on Windows)
 
-### Phase 3: Tier 1 CUPTI Tracer & Idle-Gap Analyzer (M1c)
-- [ ] `CuptiCollector` (`torch.profiler` + `record_function` stage spans + Chrome trace dump to `raw/`)
-- [ ] Chrome trace parser extracting `kernels.parquet` and `transfers.parquet` (H2D/D2H, pinned vs. pageable) via `Correlation` IDs
-- [ ] Idle-gap builder emitting `gaps.parquet` (launch latency vs. host CPU vs. I/O/network blocked vs. unattributed)
+### Phase 3: Tier 1 CUPTI Tracer & Idle-Gap Analyzer (M1c) - COMPLETE
+- [x] `CuptiCollector` (`src/iprof/collectors/cupti.py`: `min_tier=TIER_1`, `torch.profiler` + `record_function("iprof::stage::<name>::<rep>")`, Chrome trace dump to `raw/cupti_trace.json`, plus `ingest_external_trace` for vLLM `.json`/`.json.gz` traces)
+- [x] Chrome trace parser (`src/iprof/collectors/cupti_trace.py`: Correlation ID joins for `kernels.parquet` and `transfers.parquet` with H2D/D2H direction and pinned vs. pageable flags)
+- [x] Idle-gap analyzer emitting `gaps.parquet` (multi-stream busy interval merging; attributes gaps to `launch`, `host_cpu`, `io_or_network_blocked`, `sync`, or `unattributed`)
+- [x] Unit tests (`tests/test_tier1_cupti.py`, 34/34 total tests passing)
 
 ### Phase 4: Tier 2 Nsight Compute, Plugin Contract, Sweep Runner & CLI (M1d)
 - [ ] `NcuCollector` (targeted hot-kernel filter + CSV/report parser for FLOPs, DRAM bytes, L2 hit rate, occupancy, warp stalls)

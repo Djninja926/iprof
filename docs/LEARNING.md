@@ -73,3 +73,22 @@ Intel and AMD RAPL sysfs counters (`energy_uj`) are 32-bit accumulators that rol
 
 ### 12. PyTorch allocator stats + NVML device VRAM together
 During a prefill stage, PyTorch might have `4.5 GB` allocated by tensors, `5.2 GB` high-water mark during attention activations, and `7.0 GB` reserved in its caching pool. Meanwhile NVML reports `9.5 GB` used on the device because a 2.5 GB FAISS index or NVDEC surface lives outside PyTorch. Recording all four numbers (`gpu_alloc_high_water_bytes`, `gpu_alloc_delta_bytes`, `gpu_reserved_bytes`, `gpu_device_used_bytes`) lets us see working set, pool fragmentation, and non-PyTorch allocations at the same time.
+
+---
+
+## Phase 3 notes (Tier 1 CUPTI Tracer & Idle-Gap Analyzer)
+
+### 13. Why CUDA async execution breaks raw timestamp joins
+CUDA kernel launches are asynchronous. The CPU calls `cudaLaunchKernel`, drops a command into the stream queue in 10 us, and immediately moves on to Python code.
+- Example: suppose `prefill` runs on the CPU from `ts = 900 us` to `1200 us` and launches a GEMM at `ts = 1000 us` (`correlation = 101`). Because earlier work is still on the GPU, that GEMM actually runs on the GPU from `ts = 1300 us` to `1500 us`, after the CPU has already entered `decode` (`ts = 1250 us` to `1600 us`).
+- If you match kernels to stages by checking whether the GPU timestamp falls inside the CPU stage window, that GEMM gets blamed on `decode`.
+- Fix: wrap each stage in `torch.profiler.record_function("iprof::stage::<name>::<rep>")`, match the CPU `cudaLaunchKernel` call to the enclosing stage span on the CPU timeline, and then join the GPU kernel to that CPU call by its exact `correlation` integer (`101`). That also gives exact launch latency: `1300 - 1000 = 300 us`.
+
+### 14. Merging overlapping CUDA streams before measuring idle gaps
+Suppose Stream 7 runs a kernel from `100 us` to `300 us` (200 us) and Stream 8 runs a second kernel from `200 us` to `400 us` (200 us) inside a 500 us stage.
+- Total kernel time (`gpu_kernel_time_s`) is `400 us`, because two kernels each ran for 200 us.
+- Actual GPU busy time is only `300 us` (`[100, 400]`), because the two streams overlapped from `200` to `300 us`.
+- So real GPU idle time is `500 - 300 = 200 us`, not `500 - 400 = 100 us`. Merging intervals first keeps multi-stream overlap from undercounting idle gaps.
+
+### 15. Pinned vs. pageable transfers and honest unattributed gaps
+When `torch` copies a tensor from pageable host RAM (`Memcpy HtoD (Pageable -> Device)`), the CUDA driver has to copy it into an internal pinned staging buffer first before DMA can move it across PCIe, roughly halving throughput and blocking async overlap. Recording `pinned` on every row in `transfers.parquet` exposes that bottleneck immediately. On the gap side, if an idle window has no overlapping CUDA sync, blocked marker, launch call, or CPU op, we label it `unattributed` instead of guessing so we can audit how much of a trace is actually explained.

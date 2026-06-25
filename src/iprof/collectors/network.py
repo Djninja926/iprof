@@ -10,6 +10,7 @@ GPU sits idle waiting on the round trip.
 
 from __future__ import annotations
 
+import sys
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ from typing import ClassVar, Iterator, Optional
 
 from ..core.types import Capability, RunContext, StageRecord, Tier
 from .base import IntervalCollector
+from .cupti_trace import BLOCKED_MARKER_PREFIX
 
 
 @dataclass(frozen=True)
@@ -48,14 +50,30 @@ def parse_proc_net_snmp_retransmits(text: str) -> Optional[int]:
 
 
 @contextmanager
-def measure_net_blocked(record: StageRecord) -> Iterator[None]:
+def measure_net_blocked(record: StageRecord, label: str = "network") -> Iterator[None]:
     """Accumulate wall seconds spent waiting on a network call into `record`.
+
+    If PyTorch is already imported in the process, also emits a
+    `record_function("iprof::blocked::<label>")` span so Tier 1 CUPTI gap
+    analysis can attribute the concurrent GPU idle window directly.
 
     Usage inside a workload stage:
         with run.stage("retrieve_external", phase=Phase.ONLINE) as rec:
             with measure_net_blocked(rec):
                 hits = db_client.search(query_vec)
     """
+    span_cm = None
+    torch_mod = sys.modules.get("torch")
+    if torch_mod is not None:
+        profiler = getattr(torch_mod, "profiler", None)
+        rec_fn = getattr(profiler, "record_function", None)
+        if rec_fn is not None:
+            try:
+                span_cm = rec_fn(f"{BLOCKED_MARKER_PREFIX}{label}")
+                span_cm.__enter__()
+            except Exception:  # noqa: BLE001
+                span_cm = None
+
     t0 = time.monotonic_ns()
     try:
         yield
@@ -63,6 +81,11 @@ def measure_net_blocked(record: StageRecord) -> Iterator[None]:
         dt_s = (time.monotonic_ns() - t0) / 1e9
         prev = record.net_blocked_time_s or 0.0
         record.net_blocked_time_s = prev + dt_s
+        if span_cm is not None:
+            try:
+                span_cm.__exit__(None, None, None)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 class NetworkCollector(IntervalCollector):
