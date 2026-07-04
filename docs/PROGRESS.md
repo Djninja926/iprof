@@ -10,7 +10,7 @@ Last updated: 2026-12-31
 
 | Milestone | Scope | Status |
 |---|---|---|
-| **M1** | Instrumentation core (collectors, probe, runner, schema, manifest, sweep, CLI) | In progress (~80%, Phases 1-3 / M1a-M1c complete) |
+| **M1** | Instrumentation core (collectors, probe, runner, schema, manifest, sweep, CLI) | Complete (Phases 1-4 / M1a-M1d done) |
 | **M2** | Synthetic validation suite (compute, bandwidth, energy, roofline, timing, overhead) | Not started |
 | **M3** | Base LLM workload plugin (Phi-2 via vLLM / PyTorch, reproduce ~62x prefill/decode gap) | Not started |
 | **M4** | RAG workload plugin (full stage decomposition + 4 RAGO paradigm configs) | Not started |
@@ -88,11 +88,12 @@ Last updated: 2026-12-31
 - [x] Idle-gap analyzer emitting `gaps.parquet` (multi-stream busy interval merging; attributes gaps to `launch`, `host_cpu`, `io_or_network_blocked`, `sync`, or `unattributed`)
 - [x] Unit tests (`tests/test_tier1_cupti.py`, 34/34 total tests passing)
 
-### Phase 4: Tier 2 Nsight Compute, Plugin Contract, Sweep Runner & CLI (M1d)
-- [ ] `NcuCollector` (targeted hot-kernel filter + CSV/report parser for FLOPs, DRAM bytes, L2 hit rate, occupancy, warp stalls)
-- [ ] `WorkloadPlugin` base class (`src/iprof/workloads/base.py`)
-- [ ] TOML config loader + resumable grid sweep runner (`src/iprof/core/config.py`, `src/iprof/core/sweep.py`)
-- [ ] `iprof` CLI (`src/iprof/core/cli.py`: `probe`, `run`, `analyze`, `validate`)
+### Phase 4: Tier 2 Nsight Compute, Plugin Contract, Sweep Runner & CLI (M1d) - COMPLETE
+- [x] `NcuCollector` (`src/iprof/collectors/ncu.py`: `min_tier=TIER_2`, `select_hot_kernels`, `build_ncu_command`, `parse_ncu_csv` for FLOPs, DRAM bytes, L2 hit rate, occupancy, and warp stall breakdown)
+- [x] `WorkloadPlugin` base class & zero-harness-edit discovery (`src/iprof/workloads/base.py`: `StageSpec`, `KnobSpec`, `discover_plugins`, `load_plugin`)
+- [x] TOML config loader + resumable grid sweep runner (`src/iprof/core/config.py`, `src/iprof/core/sweep.py`)
+- [x] `iprof` CLI (`src/iprof/core/cli.py`: `probe`, `plugins`, `run`, `analyze`, `validate`)
+- [x] Unit tests (`tests/test_tier2_sweep_cli.py`, 41/41 total tests passing)
 
 ### Phase 5: Offline Analysis Engine (M7 core)
 - [ ] Hardware specs registry (`src/iprof/analysis/hardware.py`)

@@ -92,3 +92,17 @@ Suppose Stream 7 runs a kernel from `100 us` to `300 us` (200 us) and Stream 8 r
 
 ### 15. Pinned vs. pageable transfers and honest unattributed gaps
 When `torch` copies a tensor from pageable host RAM (`Memcpy HtoD (Pageable -> Device)`), the CUDA driver has to copy it into an internal pinned staging buffer first before DMA can move it across PCIe, roughly halving throughput and blocking async overlap. Recording `pinned` on every row in `transfers.parquet` exposes that bottleneck immediately. On the gap side, if an idle window has no overlapping CUDA sync, blocked marker, launch call, or CPU op, we label it `unattributed` instead of guessing so we can audit how much of a trace is actually explained.
+
+---
+
+## Phase 4 notes (Tier 2 Nsight Compute, Plugin Contract, Sweep Runner & CLI)
+
+### 16. Why `ncu` replays kernels and how warp stall reasons prove the bottleneck
+A GPU only has a limited number of physical performance counter registers on each SM. To collect FLOPs, DRAM bytes, L2 hit rate, occupancy, and 10 warp stall reasons for one kernel, Nsight Compute (`ncu`) saves GPU memory state and replays that same kernel 10 to 50 times in a row, reading a different subset of counters on each pass. That makes wall time 10x to 100x slower, so we only run Tier 2 on the top-K hot kernels picked from Tier 1.
+- Example from a T4 / Phi-2 style comparison:
+  - A compute-bound prefill GEMM shows `long_scoreboard` (waiting on DRAM/L2 loads) at ~8%, while `math_pipe_throttle` (execution pipes busy) + `not_selected` (warps ready to issue) account for ~82% of warp cycles.
+  - A memory-bound decode GEMV shows `long_scoreboard` at ~78% of warp cycles, proving warps are sitting idle waiting for weights and KV cache rows to arrive from HBM/GDDR.
+- That mechanistic warp-stall split is what turns a timing guess into a real bottleneck diagnosis.
+
+### 17. Hash-verified resumability for grid sweeps
+A RAG sweep over 4 batch sizes x 3 context lengths x 3 index sizes x 2 tiers is 72 runs. If a rented GPU node disconnects at run 51, re-running from scratch wastes hours. Writing each cell to `<output_dir>/<config_id>/tier_<n>/` and checking that both `stages.parquet` and `manifest.json` exist with the exact `config_hash` and `tier` lets `iprof run` skip runs 1 to 50 safely and pick up at run 51, while still re-running a cell if you edit a parameter in the TOML file.

@@ -11,6 +11,14 @@ from .cupti_trace import (
 from .gpu_energy import AmdEnergyCollector, GpuEnergyCollector, NvidiaEnergyCollector
 from .gpu_memory import AmdGpuMemoryCollector, GpuMemoryCollector, NvidiaGpuMemoryCollector
 from .gpu_sampling import AmdSamplingCollector, NvmlSamplingCollector
+from .ncu import (
+    DEFAULT_NCU_METRICS,
+    NcuCollector,
+    NcuKernelMetrics,
+    build_ncu_command,
+    parse_ncu_csv,
+    select_hot_kernels,
+)
 from .network import NetworkCollector, measure_net_blocked
 from .proc_io import ProcIoCollector
 from .psutil_process import PsutilProcessCollector
@@ -38,6 +46,12 @@ DEFAULT_TIER1_COLLECTORS: list[type[Collector]] = [
     CuptiCollector,
 ]
 
+# Full default Tier 2 collector set (Tier 0 + Tier 1 + Tier 2 Nsight Compute).
+DEFAULT_TIER2_COLLECTORS: list[type[Collector]] = [
+    *DEFAULT_TIER1_COLLECTORS,
+    NcuCollector,
+]
+
 __all__ = [
     "AmdEnergyCollector",
     "AmdGpuMemoryCollector",
@@ -45,11 +59,15 @@ __all__ = [
     "Collector",
     "CpuSamplingCollector",
     "CuptiCollector",
+    "DEFAULT_NCU_METRICS",
     "DEFAULT_TIER0_COLLECTORS",
     "DEFAULT_TIER1_COLLECTORS",
+    "DEFAULT_TIER2_COLLECTORS",
     "GpuEnergyCollector",
     "GpuMemoryCollector",
     "IntervalCollector",
+    "NcuCollector",
+    "NcuKernelMetrics",
     "NetworkCollector",
     "NvidiaEnergyCollector",
     "NvidiaGpuMemoryCollector",
@@ -61,8 +79,11 @@ __all__ = [
     "SamplePoint",
     "SamplingCollector",
     "TraceParseResult",
+    "build_ncu_command",
     "ingest_external_trace",
     "measure_net_blocked",
     "parse_chrome_trace_events",
     "parse_chrome_trace_file",
+    "parse_ncu_csv",
+    "select_hot_kernels",
 ]
