@@ -106,3 +106,23 @@ A GPU only has a limited number of physical performance counter registers on eac
 
 ### 17. Hash-verified resumability for grid sweeps
 A RAG sweep over 4 batch sizes x 3 context lengths x 3 index sizes x 2 tiers is 72 runs. If a rented GPU node disconnects at run 51, re-running from scratch wastes hours. Writing each cell to `<output_dir>/<config_id>/tier_<n>/` and checking that both `stages.parquet` and `manifest.json` exist with the exact `config_hash` and `tier` lets `iprof run` skip runs 1 to 50 safely and pick up at run 51, while still re-running a cell if you edit a parameter in the TOML file.
+
+---
+
+## Phase 5 notes (Offline Analysis Engine)
+
+### 18. Roofline ridge point math: why Phi-2 prefill is >200x higher intensity than decode
+Every GPU has a roofline ridge point equal to `peak FLOP/s / peak memory bandwidth`.
+- Example on an NVIDIA T4 (65 TFLOP/s FP16 dense, 320 GB/s GDDR6):
+  `ridge point = 65e12 / 320e9 = 203.1 FLOPs/byte`.
+- Now plug in Phi-2 (2.52B transformer-layer params, ~5.03 GB of FP16 weights) at `batch_size = 1`, `seq_len = 512`:
+  - **Prefill** reads the 5.03 GB weights once and multiplies them by all 512 prompt tokens at once: ~2.66 TFLOPs over ~5.20 GB -> `512 FLOPs/byte`. That sits well to the right of `203.1`, so prefill is compute-bound (mostly dense GEMMs).
+  - **Decode** generates 1 token per step, so it streams the same 5.03 GB weights plus the 0.17 GB KV cache from memory just to do ~5.20 GFLOPs -> `1.0 FLOP/byte`. That sits 200x below the ridge point, so decode is deeply memory-bandwidth-bound (mostly GEMVs).
+- If a stage sits far below BOTH the compute ceiling and the bandwidth ceiling (efficiency < 15%), it is neither compute-bound nor memory-bound; it is launch-bound or latency-bound and gets sent straight to Tier 1 gap analysis.
+
+### 19. How complementarity scoring ranks co-location pairs without getting fooled by missing data
+To score whether Stage A and Stage B can share a node:
+1. Check hard capacity first: if `VRAM_A + VRAM_B > 16 GiB` on a T4, the pair is inadmissible and scores `0.0` right away.
+2. Intersect only the axes measured for BOTH stages (`shared_dims`). If a VM lacks RAPL and storage counters, `coverage = 4/8 = 0.50` and `missing_dims` lists every absent counter explicitly.
+3. Compute orthogonality (`1 - cosine_similarity`) and penalize overlap/overflow on hard-contended resources (weighting `gpu_mem_bw` highest, because two stages each pulling 80% of HBM bandwidth produce a `1.6x` linear slowdown).
+4. Rank using `confidence_weighted_score = complementarity_score * (0.5 + 0.5 * coverage)` so an incomplete VM measurement never outranks a fully measured orthogonal pair like offline `index_build` + online `decode`.

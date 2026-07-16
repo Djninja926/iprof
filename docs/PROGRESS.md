@@ -16,7 +16,7 @@ Last updated: 2026-12-31
 | **M4** | RAG workload plugin (full stage decomposition + 4 RAGO paradigm configs) | Not started |
 | **M5** | RAG characterization sweep (batch, index, context, candidate grids) | Not started |
 | **M6** | Multimodal LLM workload plugin (single-file modularity gate + NVDEC) | Not started |
-| **M7** | Offline analysis suite (roofline, gaps, headroom, complementarity) & co-location experiment | Not started |
+| **M7** | Offline analysis suite (roofline, gaps, headroom, complementarity) & co-location experiment | In progress (analysis engine done; co-location runner in Phase 8) |
 | **M8** | Documentation, results write-up, and lab handoff | Not started |
 
 ---
@@ -95,12 +95,13 @@ Last updated: 2026-12-31
 - [x] `iprof` CLI (`src/iprof/core/cli.py`: `probe`, `plugins`, `run`, `analyze`, `validate`)
 - [x] Unit tests (`tests/test_tier2_sweep_cli.py`, 41/41 total tests passing)
 
-### Phase 5: Offline Analysis Engine (M7 core)
-- [ ] Hardware specs registry (`src/iprof/analysis/hardware.py`)
-- [ ] CUDA kernel classifier (`GEMM`, `GEMV`, `attention`, `norm`, `elementwise`, `copy`)
-- [ ] Roofline placement (measured + analytical cross-check)
-- [ ] Mechanistic bottleneck corroboration & per-stage headroom
-- [ ] 8-axis resource vector normalization & complementarity scorer (admissibility + orthogonality + bandwidth contention penalty + `coverage`)
+### Phase 5: Offline Analysis Engine (M7 core) - COMPLETE
+- [x] Hardware specs registry (`src/iprof/analysis/hardware.py`: T4, RTX 4090, A100 40/80GB, H100 PCIe/SXM, MI250X, MI300X, PCIe Gen1-6 peak BW, `spec_from_manifest`)
+- [x] CUDA/ROCm kernel classifier (`src/iprof/analysis/kernels.py`: `gemm`, `gemv`, `attention`, `norm`, `elementwise`, `copy`, `other` + per-stage shares)
+- [x] Roofline placement (`src/iprof/analysis/roofline.py`: measured + analytical transformer FLOP/byte model with `PHI2_DIMS`/`LLAMA3_8B_DIMS` and >25% discrepancy flagging)
+- [x] Mechanistic bottleneck corroboration & per-stage headroom (`src/iprof/analysis/bottleneck.py`: asserts only corroborated claims, else `unresolved`)
+- [x] 8-axis resource vector normalization & coverage-aware complementarity scorer (`src/iprof/analysis/complementarity.py`: VRAM/RAM admissibility, cosine orthogonality on `shared_dims`, weighted bandwidth contention penalty, `coverage`, `missing_dims`, linear `predicted_slowdown`)
+- [x] Wired into `iprof analyze` CLI, updated `README.md`, and added unit tests (`tests/test_analysis.py`, 49/49 total tests passing)
 
 ### Phase 6: Validation Suite & Phi-2 Control Workload (M2 + M3)
 - [ ] Synthetic validation suite (GEMM, D2D copy, steady power, roofline ridge separation, timing, Tier 0/1/2 overhead)

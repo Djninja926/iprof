@@ -18,8 +18,16 @@ import tempfile
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+from ..analysis import (
+    attribute_bottleneck,
+    build_resource_vector,
+    place_on_roofline,
+    rank_co_location_pairs,
+    spec_from_manifest,
+    summarize_kernels_by_stage,
+)
 from ..collectors import DEFAULT_TIER0_COLLECTORS
-from ..schema import read_manifest, read_stages
+from ..schema import read_kernels, read_manifest, read_stages
 from ..workloads import discover_plugins
 from .config import expand_sweep_cells, load_sweep_config, parse_tier
 from .probe import probe_environment
@@ -99,12 +107,21 @@ def _summarize_run_dir(run_dir: Path) -> dict[str, Any]:
         if (run_dir / "manifest.json").is_file()
         else {}
     )
+    kernels = (
+        read_kernels(run_dir / "kernels.parquet")
+        if (run_dir / "kernels.parquet").is_file()
+        else []
+    )
+    gpu_spec, pcie_peak_gb_s = spec_from_manifest(manifest)
+    host_cores = int((manifest.get("host") or {}).get("cpu_logical_cores") or 8)
+    kernels_by_stage = summarize_kernels_by_stage(kernels) if kernels else {}
 
     by_stage: dict[str, list[Any]] = {}
     for rec in stages:
         by_stage.setdefault(rec.stage, []).append(rec)
 
     stage_summaries: list[dict[str, Any]] = []
+    vectors = []
     for stage_name, recs in by_stage.items():
         wall_ms = [r.wall_time_s * 1000.0 for r in recs]
         gpu_j = [r.gpu_energy_j for r in recs if r.gpu_energy_j is not None]
@@ -114,17 +131,47 @@ def _summarize_run_dir(run_dir: Path) -> dict[str, Any]:
             if r.cpu_user_s is not None or r.cpu_system_s is not None
         ]
         idle_s = [r.gpu_idle_time_s for r in recs if r.gpu_idle_time_s is not None]
+
+        rep_rec = recs[0]
+        roof = place_on_roofline(rep_rec, gpu_spec) if gpu_spec is not None else None
+        vec = build_resource_vector(
+            rep_rec,
+            gpu=gpu_spec,
+            roofline=roof,
+            host_logical_cores=host_cores,
+            pcie_peak_gb_s=pcie_peak_gb_s,
+        )
+        vectors.append(vec)
+        stage_kernels = [k for k in kernels if k.stage == stage_name]
+        kb = kernels_by_stage.get(stage_name)
+        bneck = attribute_bottleneck(
+            rep_rec,
+            resource_scores=vec.values,
+            roofline=roof,
+            kernels=stage_kernels,
+            kernel_breakdown=kb,
+        )
+
         stage_summaries.append(
             {
                 "stage": stage_name,
-                "phase": recs[0].phase.value,
+                "phase": rep_rec.phase.value,
                 "count": len(recs),
                 "mean_wall_ms": sum(wall_ms) / len(wall_ms),
                 "mean_cpu_s": (sum(cpu_s) / len(cpu_s)) if cpu_s else None,
                 "mean_gpu_energy_j": (sum(gpu_j) / len(gpu_j)) if gpu_j else None,
                 "mean_gpu_idle_ms": (sum(idle_s) * 1000.0 / len(idle_s)) if idle_s else None,
+                "bottleneck": bneck.label,
+                "bottleneck_evidence": bneck.evidence,
+                "roofline_regime": roof.regime if roof is not None else None,
+                "kernel_shares": kb.share_by_class if kb is not None else None,
             }
         )
+
+    top_pairs = rank_co_location_pairs(
+        vectors,
+        vram_capacity_bytes=gpu_spec.vram_bytes if gpu_spec is not None else None,
+    )[:5]
 
     return {
         "run_dir": str(run_dir),
@@ -132,6 +179,18 @@ def _summarize_run_dir(run_dir: Path) -> dict[str, Any]:
         "config_id": manifest.get("config_id"),
         "tier": (manifest.get("tier") or {}).get("name"),
         "stages": stage_summaries,
+        "top_colocation_pairs": [
+            {
+                "stage_a": p.stage_a,
+                "stage_b": p.stage_b,
+                "admissible": p.admissible,
+                "score": p.complementarity_score,
+                "coverage": p.coverage,
+                "predicted_slowdown": p.predicted_slowdown,
+                "missing_dims": list(p.missing_dims),
+            }
+            for p in top_pairs
+        ],
     }
 
 
