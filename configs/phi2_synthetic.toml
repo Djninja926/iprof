@@ -1,0 +1,17 @@
+# CPU-safe synthetic Phi-2 control sweep for local Windows/Linux CI verification.
+workload = "base_llm"
+output_dir = "runs/phi2_synthetic"
+tiers = ["TIER_0"]
+repetitions = 2
+page_cache_state = "warm"
+sharing_mode = "solo"
+
+[params]
+model = "microsoft/phi-2"
+backend = "synthetic"
+dtype = "float16"
+decode_tokens = 32
+
+[sweep]
+batch_size = [1, 4]
+prompt_len = [256]

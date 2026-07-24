@@ -1,0 +1,18 @@
+# Phi-2 control workload (M3) via single-process PyTorch/HF for Tier 0 + Tier 1 CUPTI.
+# Ideal for Colab T4 / Hot Aisle MI300X to capture kernels.parquet (~86% GEMM vs ~93% GEMV).
+workload = "base_llm"
+output_dir = "runs/phi2_hf_t4"
+tiers = ["TIER_0", "TIER_1"]
+repetitions = 2
+page_cache_state = "warm"
+sharing_mode = "solo"
+
+[params]
+model = "microsoft/phi-2"
+backend = "hf"
+dtype = "float16"
+decode_tokens = 64
+
+[sweep]
+batch_size = [1]
+prompt_len = [512]

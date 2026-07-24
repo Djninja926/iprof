@@ -126,3 +126,16 @@ To score whether Stage A and Stage B can share a node:
 2. Intersect only the axes measured for BOTH stages (`shared_dims`). If a VM lacks RAPL and storage counters, `coverage = 4/8 = 0.50` and `missing_dims` lists every absent counter explicitly.
 3. Compute orthogonality (`1 - cosine_similarity`) and penalize overlap/overflow on hard-contended resources (weighting `gpu_mem_bw` highest, because two stages each pulling 80% of HBM bandwidth produce a `1.6x` linear slowdown).
 4. Rank using `confidence_weighted_score = complementarity_score * (0.5 + 0.5 * coverage)` so an incomplete VM measurement never outranks a fully measured orthogonal pair like offline `index_build` + online `decode`.
+
+---
+
+## Phase 6 notes (Validation Suite & Phi-2 Control Workload)
+
+### 20. Calibrating a profiler before trusting it (M2 validation gates)
+Before running a real LLM on a new GPU (like a Google Colab T4/A100 or a Hot Aisle MI300X), we run `iprof validate` against synthetic kernels whose exact FLOPs, bytes, and energy we know on paper:
+- **4096x4096 FP16 GEMM** does `2 * 4096^3 = 137.4 GFLOPs` per matmul while touching only `3 * 4096^2 * 2 = 100.7 MB`, giving `1365 FLOPs/byte`. That sits far to the right of any GPU's ridge point (`compute_bound`).
+- **256 MB D2D tensor copy** reads 256 MB and writes 256 MB (`512 MB` total) with near-zero arithmetic (`~0.25 FLOPs/byte`), sitting far to the left of the ridge point (`memory_bound`).
+- **Steady power check** runs GEMMs for ~1.2 s and checks that the hardware energy counter (`nvmlDeviceGetTotalEnergyConsumption` or `amdsmi`) matches the trapezoidal integral of 20 ms sampled watts (`0.5 * (P0 + P1) * dt`). If one is off by 1000x, you immediately catch a millijoule vs. joule bug before publishing bad J/token numbers.
+
+### 21. Why `enable_chunked_prefill=False` matters for vLLM prefill vs. decode profiling
+Modern vLLM enables chunked prefill by default, which slices long prompts and packs prefill chunks into the same GPU batch as ongoing decode steps. That improves serving latency in production, but it mixes GEMM prefill kernels and GEMV decode kernels inside the same trace window so you cannot isolate the ~62x per-token gap. Setting `enable_chunked_prefill=False` and running an explicit `max_tokens=1` prefill pass separately from a `max_tokens=decode_tokens+1` decode pass (or using the single-process `hf` backend with `use_cache=True`) keeps prefill and decode cleanly separated.

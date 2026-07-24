@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -26,14 +25,12 @@ from ..analysis import (
     spec_from_manifest,
     summarize_kernels_by_stage,
 )
-from ..collectors import DEFAULT_TIER0_COLLECTORS
 from ..schema import read_kernels, read_manifest, read_stages
+from ..validation import run_validation_suite
 from ..workloads import discover_plugins
 from .config import expand_sweep_cells, load_sweep_config, parse_tier
 from .probe import probe_environment
-from .runner import make_run
 from .sweep import run_sweep
-from .types import Phase, Tier
 
 
 def _cmd_probe(args: argparse.Namespace) -> int:
@@ -227,41 +224,13 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
 
 
 def _cmd_validate(args: argparse.Namespace) -> int:
-    """Quick CPU-safe validation check (full GPU validation suite arrives in Phase 6)."""
-    probe = probe_environment()
-    with tempfile.TemporaryDirectory() as tmp:
-        out_dir = Path(args.output_dir) if args.output_dir else Path(tmp) / "validate_run"
-        run = make_run(
-            workload="validate_cpu",
-            tier=Tier.TIER_0,
-            output_dir=str(out_dir),
-            probe=probe,
-            collectors=DEFAULT_TIER0_COLLECTORS,
-        )
-        with run:
-            with run.stage("cpu_busy_alloc", phase=Phase.ONLINE):
-                buf = bytearray(16 * 1024 * 1024)
-                acc = 0
-                for i in range(1_000_000):
-                    acc += i * i
-                buf[0] = acc & 0xFF
-
-        stages = read_stages(out_dir / "stages.parquet")
-        assert len(stages) == 1
-        rec = stages[0]
-        ok = (
-            rec.wall_time_s > 0
-            and rec.cpu_user_s is not None
-            and rec.cpu_user_s > 0
-            and (out_dir / "manifest.json").is_file()
-        )
-        print(
-            f"Validation {'PASSED' if ok else 'FAILED'}: "
-            f"wall={rec.wall_time_s * 1000.0:.2f} ms, "
-            f"cpu_user={(rec.cpu_user_s or 0.0) * 1000.0:.2f} ms, "
-            f"active_collectors={run.active_collector_names}"
-        )
-        return 0 if ok else 1
+    """Run the Section 10 synthetic validation suite (CPU + GPU when present)."""
+    report = run_validation_suite(output_dir=args.output_dir)
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(report.format_text())
+    return 0 if report.passed else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -290,8 +259,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_analyze.add_argument("--json", action="store_true", help="Output JSON.")
     p_analyze.set_defaults(func=_cmd_analyze)
 
-    p_val = sub.add_parser("validate", help="Run harness sanity validation checks.")
+    p_val = sub.add_parser("validate", help="Run Section 10 synthetic validation checks.")
     p_val.add_argument("--output-dir", default=None, help="Optional directory to keep artifacts.")
+    p_val.add_argument("--json", action="store_true", help="Output JSON report.")
     p_val.set_defaults(func=_cmd_validate)
 
     return parser

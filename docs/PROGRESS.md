@@ -11,8 +11,8 @@ Last updated: 2026-12-31
 | Milestone | Scope | Status |
 |---|---|---|
 | **M1** | Instrumentation core (collectors, probe, runner, schema, manifest, sweep, CLI) | Complete (Phases 1-4 / M1a-M1d done) |
-| **M2** | Synthetic validation suite (compute, bandwidth, energy, roofline, timing, overhead) | Not started |
-| **M3** | Base LLM workload plugin (Phi-2 via vLLM / PyTorch, reproduce ~62x prefill/decode gap) | Not started |
+| **M2** | Synthetic validation suite (compute, bandwidth, energy, roofline, timing, overhead) | Implemented (CPU verified; ready for Colab T4 & Hot Aisle MI300X runs) |
+| **M3** | Base LLM workload plugin (Phi-2 via vLLM / PyTorch, reproduce ~62x prefill/decode gap) | Implemented (vLLM + HF + synthetic verified; ready for GPU run) |
 | **M4** | RAG workload plugin (full stage decomposition + 4 RAGO paradigm configs) | Not started |
 | **M5** | RAG characterization sweep (batch, index, context, candidate grids) | Not started |
 | **M6** | Multimodal LLM workload plugin (single-file modularity gate + NVDEC) | Not started |
@@ -103,9 +103,11 @@ Last updated: 2026-12-31
 - [x] 8-axis resource vector normalization & coverage-aware complementarity scorer (`src/iprof/analysis/complementarity.py`: VRAM/RAM admissibility, cosine orthogonality on `shared_dims`, weighted bandwidth contention penalty, `coverage`, `missing_dims`, linear `predicted_slowdown`)
 - [x] Wired into `iprof analyze` CLI, updated `README.md`, and added unit tests (`tests/test_analysis.py`, 49/49 total tests passing)
 
-### Phase 6: Validation Suite & Phi-2 Control Workload (M2 + M3)
-- [ ] Synthetic validation suite (GEMM, D2D copy, steady power, roofline ridge separation, timing, Tier 0/1/2 overhead)
-- [ ] `src/iprof/workloads/base_llm.py` (Phi-2 via vLLM + PyTorch/HF paths, prefill vs. decode ~62x gap, ~86% GEMM vs. ~93% GEMV verification)
+### Phase 6: Validation Suite & Phi-2 Control Workload (M2 + M3) - COMPLETE
+- [x] Synthetic validation suite (`src/iprof/validation/suite.py`: CPU baseline, FP16 GEMM compute, D2D copy bandwidth, roofline ridge separation, NVML/ROCm energy vs. trapezoidal power integral, CUDA event timing accuracy, Tier 0/1 overhead report, wired into `iprof validate`)
+- [x] `BaseLlmPlugin` (`src/iprof/workloads/base_llm.py`: auto-discovered `base_llm` plugin supporting `vllm` with `enable_chunked_prefill=False` + external Chrome trace ingestion, single-process `hf` KV-cache mode, and CPU-safe `synthetic` mode, plus `summarize_prefill_vs_decode`)
+- [x] Ready-to-run configs (`configs/phi2_vllm_t4.toml`, `configs/phi2_hf_t4.toml`, `configs/phi2_synthetic.toml`)
+- [x] Unit tests (`tests/test_validation_and_base_llm.py`, 55/55 total tests passing)
 
 ### Phase 7: RAG & Multimodal Plugins (M4 + M5 + M6)
 - [ ] `src/iprof/workloads/rag.py` (full offline + online stages + 4 RAGO paradigm TOML configs + sweep configs)

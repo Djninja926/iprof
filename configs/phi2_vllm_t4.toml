@@ -1,0 +1,19 @@
+# Phi-2 control workload (M3) via vLLM on NVIDIA T4 / A100 / AMD MI300X.
+# Run on a GPU node with: iprof run configs/phi2_vllm_t4.toml
+workload = "base_llm"
+output_dir = "runs/phi2_vllm_t4"
+tiers = ["TIER_0"]
+repetitions = 3
+page_cache_state = "warm"
+sharing_mode = "solo"
+
+[params]
+model = "microsoft/phi-2"
+backend = "vllm"
+dtype = "float16"
+decode_tokens = 64
+gpu_memory_utilization = 0.85
+
+[sweep]
+batch_size = [1, 4]
+prompt_len = [512]
