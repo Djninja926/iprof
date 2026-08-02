@@ -13,9 +13,9 @@ Last updated: 2026-12-31
 | **M1** | Instrumentation core (collectors, probe, runner, schema, manifest, sweep, CLI) | Complete (Phases 1-4 / M1a-M1d done) |
 | **M2** | Synthetic validation suite (compute, bandwidth, energy, roofline, timing, overhead) | Implemented (CPU verified; ready for Colab T4 & Hot Aisle MI300X runs) |
 | **M3** | Base LLM workload plugin (Phi-2 via vLLM / PyTorch, reproduce ~62x prefill/decode gap) | Implemented (vLLM + HF + synthetic verified; ready for GPU run) |
-| **M4** | RAG workload plugin (full stage decomposition + 4 RAGO paradigm configs) | Not started |
-| **M5** | RAG characterization sweep (batch, index, context, candidate grids) | Not started |
-| **M6** | Multimodal LLM workload plugin (single-file modularity gate + NVDEC) | Not started |
+| **M4** | RAG workload plugin (full stage decomposition + 4 RAGO paradigm configs) | Implemented (15 stages + 4 RAGO TOMLs verified) |
+| **M5** | RAG characterization sweep (batch, index, context, candidate grids) | Config ready (`configs/rag_sweep_m5.toml`, 64 cells x 2 tiers; ready for GPU run) |
+| **M6** | Multimodal LLM workload plugin (single-file modularity gate + NVDEC) | Implemented (zero-harness-edit gate passed) |
 | **M7** | Offline analysis suite (roofline, gaps, headroom, complementarity) & co-location experiment | In progress (analysis engine done; co-location runner in Phase 8) |
 | **M8** | Documentation, results write-up, and lab handoff | Not started |
 
@@ -109,9 +109,11 @@ Last updated: 2026-12-31
 - [x] Ready-to-run configs (`configs/phi2_vllm_t4.toml`, `configs/phi2_hf_t4.toml`, `configs/phi2_synthetic.toml`)
 - [x] Unit tests (`tests/test_validation_and_base_llm.py`, 55/55 total tests passing)
 
-### Phase 7: RAG & Multimodal Plugins (M4 + M5 + M6)
-- [ ] `src/iprof/workloads/rag.py` (full offline + online stages + 4 RAGO paradigm TOML configs + sweep configs)
-- [ ] `src/iprof/workloads/multimodal.py` (single-file plugin passing zero-harness-edit modularity gate, NVDEC media decode)
+### Phase 7: RAG & Multimodal Plugins (M4 + M5 + M6) - COMPLETE
+- [x] `RagWorkloadPlugin` (`src/iprof/workloads/rag.py`: 5 offline + 10 online stages, CPU/GPU index placement, `measure_net_blocked` external retrieval, `torch` + `synthetic` backends)
+- [x] All 4 RAGO paradigm TOMLs + M5 64-cell sweep config (`configs/rag_hyperscale.toml`, `configs/rag_long_context.toml`, `configs/rag_iterative.toml`, `configs/rag_rewrite_rerank.toml`, `configs/rag_sweep_m5.toml`)
+- [x] `MultimodalLlmPlugin` (`src/iprof/workloads/multimodal.py`: single-file plugin passing the zero-harness-edit modularity gate, NVDEC media decode + pinned vs. pageable H2D transfer, `configs/multimodal_nvdec.toml`)
+- [x] Unit tests (`tests/test_rag_and_multimodal.py`, 59/59 total tests passing)
 
 ### Phase 8: Co-location Experiment Runner & Handoff (M7 + M8)
 - [ ] Dual-process synchronized co-location runner (time-slicing, CUDA MPS, MIG) + predicted vs. actual slowdown and p95/p99 tail latency report

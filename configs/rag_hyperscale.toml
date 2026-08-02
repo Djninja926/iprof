@@ -1,0 +1,26 @@
+# RAGO Paradigm 1: Hyperscale (large vector index + external retrieval, no rewrite/rerank).
+workload = "rag"
+output_dir = "runs/rag_hyperscale"
+tiers = ["TIER_0"]
+repetitions = 3
+page_cache_state = "warm"
+sharing_mode = "solo"
+
+[params]
+paradigm = "hyperscale"
+backend = "torch"
+index_size = 100000
+embed_dim = 768
+index_device = "cpu"
+retrieval_mode = "external"
+external_rtt_ms = 20.0
+enable_rewrite = false
+enable_rerank = false
+rag_iterations = 1
+candidate_count = 16
+top_k = 4
+context_len = 1024
+decode_tokens = 64
+
+[sweep]
+batch_size = [1, 4, 16]

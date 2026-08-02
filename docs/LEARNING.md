@@ -139,3 +139,17 @@ Before running a real LLM on a new GPU (like a Google Colab T4/A100 or a Hot Ais
 
 ### 21. Why `enable_chunked_prefill=False` matters for vLLM prefill vs. decode profiling
 Modern vLLM enables chunked prefill by default, which slices long prompts and packs prefill chunks into the same GPU batch as ongoing decode steps. That improves serving latency in production, but it mixes GEMM prefill kernels and GEMV decode kernels inside the same trace window so you cannot isolate the ~62x per-token gap. Setting `enable_chunked_prefill=False` and running an explicit `max_tokens=1` prefill pass separately from a `max_tokens=decode_tokens+1` decode pass (or using the single-process `hf` backend with `use_cache=True`) keeps prefill and decode cleanly separated.
+
+---
+
+## Phase 7 notes (RAG & Multimodal Plugins)
+
+### 22. How one RAG pipeline turns into four RAGO paradigms via config alone
+All four RAGO paradigms reuse the same 15-stage RAG plugin (`src/iprof/workloads/rag.py`), just toggling stage switches and knobs in TOML:
+- **Hyperscale**: big index (`100k+` vectors), external vector DB retrieval (`measure_net_blocked` leaves the GPU idle during network RTT), no rewrite or rerank.
+- **Long-context**: skips rewrite and rerank, pulls `top_k = 32` passages into an `8192`-token prompt so GPU prefill GEMMs dominate wall time.
+- **Iterative**: runs 3 multi-hop loops of `query_rewrite -> query_embed -> vector_search -> retrieve_external`, interleaving short GPU bursts with network stalls.
+- **Rewrite + rerank**: pulls 50 candidates and runs a cross-encoder `rerank` pass over all `batch_size * 50` query-passage pairs before shrinking to `top_k = 5`.
+
+### 23. Why Multimodal NVDEC + pinned memory expose hidden complementarity
+In `src/iprof/workloads/multimodal.py`, `media_decode` can run on the GPU's fixed-function NVDEC decoder hardware, which is physically separate from the SMs used by a text LLM's prefill or decode. Right after decode, `preprocess` transfers frames over PCIe. Switching `use_pinned_memory` between `true` and `false` lets Tier 1 `transfers.parquet` measure how much pageable staging slows down H2D copies and blocks compute overlap. And because `discover_plugins()` scans `iprof.workloads.*` dynamically, dropping `multimodal.py` into the folder made `iprof plugins` and `iprof run` pick it up with zero edits to any core harness file.

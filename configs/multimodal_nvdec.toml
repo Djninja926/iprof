@@ -1,0 +1,19 @@
+# M6 Multimodal LLM plugin config (NVDEC fixed-function engine + pinned vs. pageable H2D).
+workload = "multimodal"
+output_dir = "runs/multimodal_nvdec"
+tiers = ["TIER_0", "TIER_1"]
+repetitions = 3
+page_cache_state = "warm"
+sharing_mode = "solo"
+
+[params]
+backend = "torch"
+decode_engine = "nvdec"
+num_frames = 8
+tokens_per_frame = 64
+text_tokens = 64
+decode_tokens = 64
+
+[sweep]
+batch_size = [1, 4]
+use_pinned_memory = [true, false]

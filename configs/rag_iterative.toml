@@ -1,0 +1,26 @@
+# RAGO Paradigm 3: Iterative (multi-hop rewrite -> search -> retrieve loop).
+workload = "rag"
+output_dir = "runs/rag_iterative"
+tiers = ["TIER_0"]
+repetitions = 3
+page_cache_state = "warm"
+sharing_mode = "solo"
+
+[params]
+paradigm = "iterative"
+backend = "torch"
+index_size = 20000
+embed_dim = 768
+index_device = "cpu"
+retrieval_mode = "external"
+external_rtt_ms = 12.0
+enable_rewrite = true
+enable_rerank = false
+rag_iterations = 3
+candidate_count = 12
+top_k = 4
+context_len = 2048
+decode_tokens = 64
+
+[sweep]
+batch_size = [1, 4, 16]

@@ -1,0 +1,25 @@
+# RAGO Paradigm 2: Long-Context (many retrieved chunks packed into long prefill).
+workload = "rag"
+output_dir = "runs/rag_long_context"
+tiers = ["TIER_0"]
+repetitions = 3
+page_cache_state = "warm"
+sharing_mode = "solo"
+
+[params]
+paradigm = "long_context"
+backend = "torch"
+index_size = 10000
+embed_dim = 768
+index_device = "cpu"
+retrieval_mode = "local"
+enable_rewrite = false
+enable_rerank = false
+rag_iterations = 1
+candidate_count = 32
+top_k = 32
+context_len = 8192
+decode_tokens = 64
+
+[sweep]
+batch_size = [1, 4]

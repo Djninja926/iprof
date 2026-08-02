@@ -1,0 +1,25 @@
+# M5 RAG characterization sweep (Hypotheses H1-H4: batch, index, context, candidate grids).
+workload = "rag"
+output_dir = "runs/rag_sweep_m5"
+tiers = ["TIER_0", "TIER_1"]
+repetitions = 3
+page_cache_state = "warm"
+sharing_mode = "solo"
+
+[params]
+paradigm = "rewrite_rerank"
+backend = "torch"
+embed_dim = 768
+retrieval_mode = "local"
+enable_rewrite = true
+enable_rerank = true
+rag_iterations = 1
+top_k = 5
+decode_tokens = 64
+
+[sweep]
+batch_size = [1, 4, 16, 32]
+index_device = ["cpu", "gpu"]
+index_size = [10000, 100000]
+context_len = [512, 2048]
+candidate_count = [10, 50]

@@ -1,0 +1,25 @@
+# RAGO Paradigm 4: Rewrite + Rerank (query rewrite + cross-encoder reranking over candidates).
+workload = "rag"
+output_dir = "runs/rag_rewrite_rerank"
+tiers = ["TIER_0"]
+repetitions = 3
+page_cache_state = "warm"
+sharing_mode = "solo"
+
+[params]
+paradigm = "rewrite_rerank"
+backend = "torch"
+index_size = 20000
+embed_dim = 768
+index_device = "cpu"
+retrieval_mode = "local"
+enable_rewrite = true
+enable_rerank = true
+rag_iterations = 1
+candidate_count = 50
+top_k = 5
+context_len = 2048
+decode_tokens = 64
+
+[sweep]
+batch_size = [1, 4, 16]
