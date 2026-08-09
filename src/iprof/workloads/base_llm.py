@@ -235,11 +235,18 @@ class BaseLlmPlugin(WorkloadPlugin):
             )
             if self._tokenizer.pad_token is None:
                 self._tokenizer.pad_token = self._tokenizer.eos_token
-            self._model = AutoModelForCausalLM.from_pretrained(
-                config["model"],
-                torch_dtype=torch_dtype,
-                trust_remote_code=bool(config["trust_remote_code"]),
-            ).to(self._device)
+            try:
+                self._model = AutoModelForCausalLM.from_pretrained(
+                    config["model"],
+                    dtype=torch_dtype,
+                    trust_remote_code=bool(config["trust_remote_code"]),
+                ).to(self._device)
+            except TypeError:
+                self._model = AutoModelForCausalLM.from_pretrained(
+                    config["model"],
+                    torch_dtype=torch_dtype,
+                    trust_remote_code=bool(config["trust_remote_code"]),
+                ).to(self._device)
             self._model.eval()
             if self._device == "cuda":
                 torch.cuda.synchronize()

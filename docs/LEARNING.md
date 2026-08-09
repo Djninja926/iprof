@@ -164,3 +164,20 @@ Sharing a GPU across two processes behaves very differently depending on the mec
 - **CUDA MPS**: routes CUDA streams from both processes through one MPS server so kernels from Tenant A and Tenant B can occupy SMs concurrently. Throughput improves when resources are complementary, but both tenants still share the L2 cache and DRAM memory controllers.
 - **MIG (A100/H100 only)**: hardware-partitions SMs, L2 cache slices, and memory controllers so one tenant cannot blow up the other's tail latency.
 - Example of Hypothesis H6: suppose Tenant A (online decode, 20 ms solo, p99 = 24 ms) and Tenant B (offline index build, 100 ms solo) have a linear vector model `predicted_slowdown = 1.00x`. Under MPS, suppose decode actually runs at `25 ms` mean (`1.25x` slowdown) and `36 ms` p99 (`1.50x` tail inflation), while index build runs at `110 ms` (`1.10x`). Aggregate throughput is still a big win (`0.80 + 0.91 = 1.71x` vs `1.00x` solo), and the `+0.25x` H6 gap (`1.25x - 1.00x`) measures exactly how much unmodeled L2/memory-controller queuing adds beyond linear resource vectors.
+
+---
+
+## First Real GPU Run Notes (Google Colab NVIDIA Tesla T4)
+
+### 25. First M2 hardware validation results on Tesla T4 (70 W cap, PCIe Gen3 x16, CUDA 13.0)
+All 7 validation gates passed on the first run:
+- **FP16 GEMM**: `26.17 TFLOP/s` (`40.3%` of 65 TFLOP/s peak under the T4's 70 W power limit).
+- **D2D Copy**: `233.9 GB/s` (`73.1%` of 320 GB/s GDDR6 peak).
+- **Roofline separation**: GEMM landed `compute_bound` (`AI = 1365.3 FLOP/B`), D2D landed `memory_bound` (`AI = 0.250 FLOP/B`) against the T4 ridge point of `203.1 FLOP/B`.
+- **Energy cross-check**: NVML cumulative counter measured `497.000 J` vs. `482.944 J` from trapezoidal integration of 20 ms sampled watts (`2.8%` agreement).
+- **Timing accuracy**: `iprof` measured `157.56 ms` vs. manual CUDA events at `157.33 ms` (`0.15%` error, `0.23 ms` difference).
+- **Warmup quirk caught**: With only 5 warmup GEMMs, the T4 had not finished boosting its SM clock yet, making the raw baseline (`195.1 ms`) slower than the Tier 0 pass (`157.6 ms`). Raising warmup to 25 matmuls stabilizes P-state clocks before measuring overhead.
+
+### 26. Two real Linux/Colab bugs caught immediately on hardware
+- **PyArrow Hive partition collision**: `pq.read_table(path)` delegates to `ParquetDataset(partitioning="hive")`. Because our sweep directories were named `batch_size=1__prompt_len=512`, PyArrow treated `batch_size` as a string Hive partition column and crashed with `Field batch_size has incompatible types: int32 vs dictionary<values=string>`. Fix: read single files via `pq.ParquetFile(path).read()` AND use `-` instead of `=` in sweep `config_id` directory names so external tools like DuckDB/pandas never misparse them either.
+- **Container seccomp vs. `perf_event_paranoid`**: Inside Colab's root container, `/proc/sys/kernel/perf_event_paranoid` is readable and <= 2, yet seccomp still returns `EPERM` on `perf_event_open`. Probing `perf_event_open` directly inside `_probe_pmu()` catches container seccomp blocks cleanly at startup.

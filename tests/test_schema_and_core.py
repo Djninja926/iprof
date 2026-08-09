@@ -127,6 +127,32 @@ def test_stages_parquet_preserves_none_vs_zero_and_explicit_types(tmp_path: Path
     assert out.metadata == {"tokenizer": "phi-2"}
 
 
+def test_read_stages_immune_to_hive_key_value_ancestor_dirs(tmp_path: Path):
+    """Regression test for Colab Linux PyArrow Hive partition collision:
+    an ancestor directory named `batch_size=1__prompt_len=512` must never
+    collide with the int32 `batch_size` column inside `stages.parquet`."""
+    nested = tmp_path / "batch_size=1__prompt_len=512" / "tier_0" / "stages.parquet"
+    rec = StageRecord(
+        run_id="r1",
+        config_id="c1",
+        workload="base_llm",
+        stage="prefill",
+        phase=Phase.ONLINE,
+        repetition=0,
+        tier=Tier.TIER_0,
+        start_ns=10,
+        end_ns=20,
+        wall_time_s=1e-8,
+        batch_size=1,
+        input_tokens=512,
+    )
+    write_stages([rec], nested)
+    loaded = read_stages(nested)
+    assert len(loaded) == 1
+    assert loaded[0].batch_size == 1
+    assert loaded[0].input_tokens == 512
+
+
 def test_empty_tables_preserve_explicit_schema(tmp_path: Path):
     stages_path = write_stages([], tmp_path / "stages.parquet")
     kernels_path = write_kernels([], tmp_path / "kernels.parquet")

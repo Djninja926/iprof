@@ -21,7 +21,7 @@ from iprof.collectors.gpu_energy import AmdEnergyCollector, NvidiaEnergyCollecto
 from iprof.collectors.psutil_process import PsutilProcessCollector
 from iprof.core.probe import probe_environment
 from iprof.core.runner import make_run
-from iprof.core.types import Capability, Phase, Tier, Vendor
+from iprof.core.types import Capability, Phase, Tier
 
 
 def test_probe_returns_something():

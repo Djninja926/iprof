@@ -301,6 +301,17 @@ def _write_table(rows: list[dict[str, Any]], schema: pa.Schema, path: Path | str
     return dest
 
 
+def _read_table(path: Path | str) -> pa.Table:
+    """Read a single Parquet file directly without Dataset Hive-partition inference.
+
+    `pq.read_table(path)` delegates to `ParquetDataset(partitioning='hive')`, which
+    parses any `key=value` segment in ancestor directory names as string dictionary
+    partition columns and fails if a key collides with a typed column (such as
+    `batch_size: int32`). `ParquetFile.read()` reads only the file itself.
+    """
+    return pq.ParquetFile(Path(path)).read()
+
+
 # ---------------------------------------------------------------------------
 # Public table writers & readers
 # ---------------------------------------------------------------------------
@@ -310,7 +321,7 @@ def write_stages(records: Sequence[StageRecord], path: Path | str) -> Path:
 
 
 def read_stages(path: Path | str) -> list[StageRecord]:
-    table = pq.read_table(Path(path))
+    table = _read_table(path)
     return [_row_to_stage(row) for row in table.to_pylist()]
 
 
@@ -319,7 +330,7 @@ def write_kernels(records: Sequence[KernelRecord], path: Path | str) -> Path:
 
 
 def read_kernels(path: Path | str) -> list[KernelRecord]:
-    table = pq.read_table(Path(path))
+    table = _read_table(path)
     return [_row_to_kernel(row) for row in table.to_pylist()]
 
 
@@ -328,7 +339,7 @@ def write_transfers(records: Sequence[TransferRecord], path: Path | str) -> Path
 
 
 def read_transfers(path: Path | str) -> list[TransferRecord]:
-    table = pq.read_table(Path(path))
+    table = _read_table(path)
     return [_row_to_transfer(row) for row in table.to_pylist()]
 
 
@@ -337,7 +348,7 @@ def write_timeseries(records: Sequence[TimeseriesSample], path: Path | str) -> P
 
 
 def read_timeseries(path: Path | str) -> list[TimeseriesSample]:
-    table = pq.read_table(Path(path))
+    table = _read_table(path)
     return [_row_to_timeseries(row) for row in table.to_pylist()]
 
 
@@ -346,5 +357,5 @@ def write_gaps(records: Sequence[GapRecord], path: Path | str) -> Path:
 
 
 def read_gaps(path: Path | str) -> list[GapRecord]:
-    table = pq.read_table(Path(path))
+    table = _read_table(path)
     return [_row_to_gap(row) for row in table.to_pylist()]

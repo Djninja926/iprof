@@ -99,11 +99,15 @@ def make_config_id(
     params: dict[str, Any],
     sweep_keys: list[str],
 ) -> tuple[str, str]:
-    """Build `(config_id, config_hash)` for one sweep cell."""
+    """Build `(config_id, config_hash)` for one sweep cell.
+
+    Uses `-` instead of `=` between key and value so directory names never
+    trigger accidental Hive partitioning in PyArrow/DuckDB/pandas readers.
+    """
     cfg_hash = canonical_config_hash(workload, params)
     if not sweep_keys:
         return f"default__{cfg_hash[:8]}", cfg_hash
-    parts = [f"{k}={_slug_value(params[k])}" for k in sweep_keys]
+    parts = [f"{k}-{_slug_value(params[k])}" for k in sweep_keys]
     slug = "__".join(parts)
     if len(slug) > 80:
         slug = slug[:80].rstrip("_")

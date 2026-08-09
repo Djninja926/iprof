@@ -16,7 +16,6 @@ from __future__ import annotations
 import importlib.util
 import os
 import shutil
-import subprocess
 from dataclasses import dataclass, field
 
 from .types import Capability
@@ -231,7 +230,7 @@ def _probe_rapl() -> tuple[bool, str]:
 
 def _probe_pmu() -> tuple[bool, str]:
     """perf_event_paranoid <= 2 permits per-process PMU; <= 0 permits kernel too.
-    We only need per-process for IPC/cache-miss."""
+    Also verifies `perf_event_open` is not blocked by container seccomp (as in Colab)."""
     path = "/proc/sys/kernel/perf_event_paranoid"
     if not os.path.exists(path):
         return False, "perf_event_paranoid absent"
@@ -242,6 +241,16 @@ def _probe_pmu() -> tuple[bool, str]:
         return False, f"perf_event_paranoid unreadable: {e}"
     if val > 2:
         return False, f"perf_event_paranoid={val}, need <=2 for per-process counters"
+    # Verify syscall is actually permitted inside containers (seccomp often returns EPERM).
+    try:
+        from ..collectors.cpu_sampling import PerfPmuCollector  # noqa: PLC0415
+        from .types import RunContext, Tier  # noqa: PLC0415
+        tmp_ctx = RunContext.new("probe", Tier.TIER_0, "", set())
+        col = PerfPmuCollector(tmp_ctx)
+        col.run_start()
+        col.run_end()
+    except Exception as e:  # noqa: BLE001
+        return False, f"perf_event_open unavailable: {e}"
     return True, ""
 
 

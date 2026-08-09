@@ -280,8 +280,9 @@ def _run_gpu_checks(
     src = torch.empty(n_elems, device="cuda", dtype=dtype)
     dst = torch.empty_like(src)
 
-    # Warmup kernels so JIT/cuBLAS handle initialization does not distort timing
-    for _ in range(5):
+    # Warmup kernels thoroughly so GPU P-state boost clocks stabilize before
+    # measuring raw vs. Tier 0 overhead.
+    for _ in range(25):
         _ = torch.matmul(a, b)
         dst.copy_(src)
     torch.cuda.synchronize()
