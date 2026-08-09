@@ -175,6 +175,9 @@ class BaseLlmPlugin(WorkloadPlugin):
             KnobSpec("gpu_memory_utilization", "float", default=0.85, min_value=0.1, max_value=0.98),
             KnobSpec("vllm_profiler_dir", "str", default=""),
             KnobSpec("trust_remote_code", "bool", default=False),
+            KnobSpec("warmup_reps", "int", default=1, min_value=0, max_value=10),
+            KnobSpec("enforce_eager", "bool", default=False),
+            KnobSpec("max_model_len", "int", default=2048, min_value=128, max_value=32768),
         ]
 
     def make_request_batch(self, config: dict[str, Any]) -> dict[str, Any]:
@@ -251,7 +254,24 @@ class BaseLlmPlugin(WorkloadPlugin):
             if self._device == "cuda":
                 torch.cuda.synchronize()
 
+        # Untimed warmup pass(es) outside profiled stages so cold cuBLAS/JIT
+        # initialization never inflates rep 0 of prefill.
+        warmup_reps = int(config.get("warmup_reps", 1))
+        if warmup_reps > 0 and self._device == "cuda":
+            warm_ids = torch.ones((1, min(32, int(config["prompt_len"]))), dtype=torch.long, device=self._device)
+            with torch.no_grad():
+                for _ in range(warmup_reps):
+                    out = self._model(input_ids=warm_ids, use_cache=True)
+                    nxt = torch.argmax(out.logits[:, -1, :], dim=-1, keepdim=True)
+                    _ = self._model(input_ids=nxt, past_key_values=out.past_key_values, use_cache=True)
+                torch.cuda.synchronize()
+
     def _setup_vllm(self, config: dict[str, Any], run: Run) -> None:
+        # Force `spawn` for vLLM worker processes because iprof's capability probe
+        # and memory collectors may have already initialized CUDA in the parent
+        # process (where `fork` fails with "Cannot re-initialize CUDA in forked subprocess").
+        os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+
         # Must be set before vLLM creates its worker process if profiling is enabled.
         prof_dir = str(config.get("vllm_profiler_dir") or "").strip()
         if prof_dir:
@@ -264,11 +284,16 @@ class BaseLlmPlugin(WorkloadPlugin):
             rec.metadata["model"] = config["model"]
             rec.metadata["backend"] = "vllm"
             rec.metadata["enable_chunked_prefill"] = False
+            rec.metadata["enable_prefix_caching"] = False
+            rec.metadata["enforce_eager"] = bool(config.get("enforce_eager", False))
             self._llm = LLM(
                 model=config["model"],
                 dtype=config["dtype"],
                 gpu_memory_utilization=float(config["gpu_memory_utilization"]),
                 enable_chunked_prefill=False,
+                enable_prefix_caching=False,
+                enforce_eager=bool(config.get("enforce_eager", False)),
+                max_model_len=int(config.get("max_model_len", 2048)),
                 trust_remote_code=bool(config["trust_remote_code"]),
             )
             self._tokenizer = self._llm.get_tokenizer()

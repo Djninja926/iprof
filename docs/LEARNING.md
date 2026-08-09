@@ -181,3 +181,21 @@ All 7 validation gates passed on the first run:
 ### 26. Two real Linux/Colab bugs caught immediately on hardware
 - **PyArrow Hive partition collision**: `pq.read_table(path)` delegates to `ParquetDataset(partitioning="hive")`. Because our sweep directories were named `batch_size=1__prompt_len=512`, PyArrow treated `batch_size` as a string Hive partition column and crashed with `Field batch_size has incompatible types: int32 vs dictionary<values=string>`. Fix: read single files via `pq.ParquetFile(path).read()` AND use `-` instead of `=` in sweep `config_id` directory names so external tools like DuckDB/pandas never misparse them either.
 - **Container seccomp vs. `perf_event_paranoid`**: Inside Colab's root container, `/proc/sys/kernel/perf_event_paranoid` is readable and <= 2, yet seccomp still returns `EPERM` on `perf_event_open`. Probing `perf_event_open` directly inside `_probe_pmu()` catches container seccomp blocks cleanly at startup.
+
+### 27. Empirical Tesla T4 results: Phi-2 (HF), Tier 1 launch overhead, and CUDA MPS co-location
+- **Re-validated M2 gates on T4**: all 64 tests passed on Linux+T4; NVML energy vs. 20 ms watt integral agreed to `1.5%` (`505.6 J` vs. `497.9 J`) and `iprof` vs. CUDA event timing agreed to `0.11%` (`164.75 ms` vs. `164.57 ms`).
+- **Phi-2 (HF, FP16, `prompt_len=512`, `decode_tokens=64`) on T4**:
+  - Tier 1 CUPTI parsed `141,186` CUDA kernels, `459` transfers, and `100,748` idle gaps via `Correlation` IDs:
+    - Prefill kernels: `68.8%` GEMM (`turing_fp16_s1688gemm`), `19.2%` elementwise, `6.0%` Flash/FMHA attention, `5.3%` copy, `0.7%` norm. Roofline: `compute_bound` (`AI = 512.0 FLOP/B`, `19.23 TF`).
+    - Decode kernels: `82.8%` GEMV (`internal::gemvx::kernel`), `6.5%` copy, `5.5%` attention, `4.4%` elementwise, `0.8%` norm. Roofline: `memory_bound` (`AI = 1.00 FLOP/B`, `162.8 GB/s`, `50.9%` of T4 peak BW).
+  - Energy per token: `0.043 J/token` (prefill) vs. `2.183 J/token` (decode), a `50.9x` energy-per-token gap.
+  - **Why Tier 0 and Tier 1 must stay separate**: on Tier 0, HF decode took `2119 ms`; on Tier 1 with CUPTI tracing `138,978` kernels, decode inflated `2.07x` to `4385 ms` (`2740 ms` GPU idle). Never report headline latency from a Tier 1 trace.
+  - **Warmup matters**: without a warmup forward pass in `setup()`, Tier 0 prefill rep 0 paid cold cuBLAS JIT cost (`623 ms` mean vs. `184 ms` warm -> `0.36 ms/tok` warm prefill vs. `33.1 ms/tok` decode = `92x` per-token gap). Added `warmup_reps = 1` to `BaseLlmPlugin`.
+- **Real CUDA MPS co-location on T4 (`phi2_decode` + `rag_host_index`)**:
+  - Aggregate throughput gain: `1.62x` (vs. `1.00x` solo; `2.00x` ideal).
+  - `phi2_decode`: `2193 ms` solo -> `2503 ms` co-located (`1.14x` mean slowdown), while p99 tail latency jumped `1.53x` (`2603 ms` -> `3993 ms`).
+  - `rag_host_index`: `28.44 ms` -> `38.16 ms` (`1.34x` slowdown).
+  - Pre-run linear prediction (`1.44x`) vs. actual max slowdown (`1.34x`): H6 gap = `-0.09x`.
+- **vLLM V1 pitfalls caught on Colab**:
+  - vLLM V1 forks `EngineCore` by default, which crashes with `Cannot re-initialize CUDA in forked subprocess` if the parent already initialized CUDA during capability/memory probing. Setting `VLLM_WORKER_MULTIPROC_METHOD=spawn` fixes it.
+  - vLLM V1 enables `enable_prefix_caching=True` by default, which skips prefill on repeated identical prompts; setting `enable_prefix_caching=False` keeps prefill measurements honest.

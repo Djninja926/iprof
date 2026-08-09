@@ -13,7 +13,9 @@ backend = "vllm"
 dtype = "float16"
 decode_tokens = 64
 gpu_memory_utilization = 0.85
+enforce_eager = true
+max_model_len = 2048
 
 [sweep]
-batch_size = [1, 4]
+batch_size = [1]
 prompt_len = [512]
