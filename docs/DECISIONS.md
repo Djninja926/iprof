@@ -85,3 +85,7 @@ Dated record of architectural, methodological, and engineering decisions for `ip
 ### 18. Configuration-driven RAGO paradigms and single-file Multimodal modularity gate (Phase 7 / M4-M6)
 - **Decision**: Express all four RAGO paradigms (`hyperscale`, `long_context`, `iterative`, `rewrite_rerank`) as TOML configurations over one 15-stage `RagWorkloadPlugin`, and implement `MultimodalLlmPlugin` as a single self-contained file (`src/iprof/workloads/multimodal.py`) with zero edits to any harness core file.
 - **Why**: Directly tests Hypothesis H4 (that RAGO paradigms differ by stage composition and time share rather than requiring separate codebases) and passes Design Doc Section 8.2's modularity acceptance gate in practice.
+
+### 19. Spawn-isolated dual-process co-location with pre-run prediction lock-in (Phase 8 / M7 + M8)
+- **Decision**: Use `multiprocessing.get_context("spawn")` with a `Barrier(2)` in `src/iprof/core/colocate.py`, run both tenants solo first to compute and lock in `score_pair()`'s `predicted_slowdown` before co-location begins, and report per-tenant mean/p95/p99 slowdown, normalized aggregate throughput gain (`throughput_ratio_a + throughput_ratio_b`), and the H6 prediction gap (`actual_max_slowdown - predicted_slowdown`).
+- **Why**: `fork` crashes CUDA contexts, locking the prediction before co-location guarantees honest Hypothesis H6 testing, and p95/p99 tail latency alongside aggregate throughput answers the real serving objection to GPU multiplexing.

@@ -153,3 +153,14 @@ All four RAGO paradigms reuse the same 15-stage RAG plugin (`src/iprof/workloads
 
 ### 23. Why Multimodal NVDEC + pinned memory expose hidden complementarity
 In `src/iprof/workloads/multimodal.py`, `media_decode` can run on the GPU's fixed-function NVDEC decoder hardware, which is physically separate from the SMs used by a text LLM's prefill or decode. Right after decode, `preprocess` transfers frames over PCIe. Switching `use_pinned_memory` between `true` and `false` lets Tier 1 `transfers.parquet` measure how much pageable staging slows down H2D copies and blocks compute overlap. And because `discover_plugins()` scans `iprof.workloads.*` dynamically, dropping `multimodal.py` into the folder made `iprof plugins` and `iprof run` pick it up with zero edits to any core harness file.
+
+---
+
+## Phase 8 notes (Co-location Experiment Runner & Handoff)
+
+### 24. Time-slicing vs. CUDA MPS vs. MIG, and why p99 tail latency matters
+Sharing a GPU across two processes behaves very differently depending on the mechanism:
+- **Time-slicing (default)**: the GPU driver context-switches between processes one slice at a time. Kernels from Tenant A and Tenant B never execute on SMs at the same instant, so you pay context-switch latency without true spatial overlap.
+- **CUDA MPS**: routes CUDA streams from both processes through one MPS server so kernels from Tenant A and Tenant B can occupy SMs concurrently. Throughput improves when resources are complementary, but both tenants still share the L2 cache and DRAM memory controllers.
+- **MIG (A100/H100 only)**: hardware-partitions SMs, L2 cache slices, and memory controllers so one tenant cannot blow up the other's tail latency.
+- Example of Hypothesis H6: suppose Tenant A (online decode, 20 ms solo, p99 = 24 ms) and Tenant B (offline index build, 100 ms solo) have a linear vector model `predicted_slowdown = 1.00x`. Under MPS, suppose decode actually runs at `25 ms` mean (`1.25x` slowdown) and `36 ms` p99 (`1.50x` tail inflation), while index build runs at `110 ms` (`1.10x`). Aggregate throughput is still a big win (`0.80 + 0.91 = 1.71x` vs `1.00x` solo), and the `+0.25x` H6 gap (`1.25x - 1.00x`) measures exactly how much unmodeled L2/memory-controller queuing adds beyond linear resource vectors.

@@ -28,6 +28,7 @@ from ..analysis import (
 from ..schema import read_kernels, read_manifest, read_stages
 from ..validation import run_validation_suite
 from ..workloads import discover_plugins
+from .colocate import load_colocation_config, run_colocation_experiment
 from .config import expand_sweep_cells, load_sweep_config, parse_tier
 from .probe import probe_environment
 from .sweep import run_sweep
@@ -233,6 +234,17 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     return 0 if report.passed else 1
 
 
+def _cmd_colocate(args: argparse.Namespace) -> int:
+    """Run a dual-process synchronized co-location experiment (solo vs. co-located)."""
+    cfg = load_colocation_config(args.config)
+    report = run_colocation_experiment(cfg)
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(report.format_text())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="iprof",
@@ -263,6 +275,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_val.add_argument("--output-dir", default=None, help="Optional directory to keep artifacts.")
     p_val.add_argument("--json", action="store_true", help="Output JSON report.")
     p_val.set_defaults(func=_cmd_validate)
+
+    p_coloc = sub.add_parser(
+        "colocate",
+        help="Run a dual-process synchronized co-location experiment (H5/H6).",
+    )
+    p_coloc.add_argument("config", help="Path to TOML co-location configuration file.")
+    p_coloc.add_argument("--json", action="store_true", help="Output JSON report.")
+    p_coloc.set_defaults(func=_cmd_colocate)
 
     return parser
 

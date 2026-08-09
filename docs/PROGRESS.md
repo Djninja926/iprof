@@ -16,8 +16,8 @@ Last updated: 2026-12-31
 | **M4** | RAG workload plugin (full stage decomposition + 4 RAGO paradigm configs) | Implemented (15 stages + 4 RAGO TOMLs verified) |
 | **M5** | RAG characterization sweep (batch, index, context, candidate grids) | Config ready (`configs/rag_sweep_m5.toml`, 64 cells x 2 tiers; ready for GPU run) |
 | **M6** | Multimodal LLM workload plugin (single-file modularity gate + NVDEC) | Implemented (zero-harness-edit gate passed) |
-| **M7** | Offline analysis suite (roofline, gaps, headroom, complementarity) & co-location experiment | In progress (analysis engine done; co-location runner in Phase 8) |
-| **M8** | Documentation, results write-up, and lab handoff | Not started |
+| **M7** | Offline analysis suite (roofline, gaps, headroom, complementarity) & co-location experiment | Implemented (analysis engine + dual-process `iprof colocate` runner verified; ready for GPU run) |
+| **M8** | Documentation, results write-up, and lab handoff | Complete (`README.md`, `PLUGIN_GUIDE.md`, `RUNBOOK.md`, `LEARNING.md`, `DECISIONS.md`) |
 
 ---
 
@@ -115,6 +115,8 @@ Last updated: 2026-12-31
 - [x] `MultimodalLlmPlugin` (`src/iprof/workloads/multimodal.py`: single-file plugin passing the zero-harness-edit modularity gate, NVDEC media decode + pinned vs. pageable H2D transfer, `configs/multimodal_nvdec.toml`)
 - [x] Unit tests (`tests/test_rag_and_multimodal.py`, 59/59 total tests passing)
 
-### Phase 8: Co-location Experiment Runner & Handoff (M7 + M8)
-- [ ] Dual-process synchronized co-location runner (time-slicing, CUDA MPS, MIG) + predicted vs. actual slowdown and p95/p99 tail latency report
-- [ ] Update `README.md`, plugin authoring guide, and reproduction runbook
+### Phase 8: Co-location Experiment Runner & Handoff (M7 + M8) - COMPLETE
+- [x] Dual-process synchronized co-location runner (`src/iprof/core/colocate.py`: `spawn` workers + `Barrier(2)`, `time_slicing`/`mps`/`mig`, p50/p95/p99 tail latency, aggregate throughput gain, pre-run `score_pair` prediction vs. actual slowdown H6 gap)
+- [x] Wired `iprof colocate <config.toml> [--json]` into `src/iprof/core/cli.py` + `configs/colocate_demo.toml` and `configs/colocate_rag_decode_index.toml`
+- [x] Handoff docs: `docs/PLUGIN_GUIDE.md`, `docs/RUNBOOK.md` (Colab Pro T4/A100 + Hot Aisle MI300X), and updated `README.md`
+- [x] Unit tests (`tests/test_colocation.py`, 63/63 total tests passing)

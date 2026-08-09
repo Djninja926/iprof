@@ -20,10 +20,18 @@ Stage-level GPU profiling harness for multiplexed ML inference serving (UT-SysML
   - CUDA/ROCm kernel classifier (`gemm`, `gemv`, `attention`, `norm`, `elementwise`, `copy`, `other`).
   - Measured + analytical transformer roofline placement (with discrepancy flagging).
   - Mechanistic bottleneck corroboration, per-stage headroom, 8-axis resource vectors, and coverage-aware complementarity scoring with linear slowdown prediction.
-- **Workload Plugin Contract (`iprof.workloads`)**:
-  - Single-file plugin interface (`WorkloadPlugin`, `StageSpec`, `KnobSpec`) with automatic `pkgutil` discovery and `module:Class` loading (zero harness edits required to add a workload).
+- **Workload Plugins (`iprof.workloads`)**:
+  - Single-file plugin interface (`WorkloadPlugin`, `StageSpec`, `KnobSpec`) with automatic `pkgutil` discovery and `module:Class` loading (zero harness edits required).
+  - Built-in plugins: `base_llm` (Phi-2 via vLLM / PyTorch HF / synthetic), `rag` (15 offline + online stages covering all 4 RAGO paradigms via TOML configs), and `multimodal` (single-file NVDEC + pinned/pageable H2D plugin).
+- **Validation & Co-location (`iprof.validation`, `iprof.core.colocate`)**:
+  - Self-calibrating Section 10 validation suite (`iprof validate`: CPU baseline, FP16 GEMM compute, D2D bandwidth, roofline separation, NVML/ROCm energy vs. integrated power, CUDA event timing, Tier 0/1 overhead).
+  - Dual-process synchronized co-location runner (`iprof colocate`: solo vs. `time_slicing` / `mps` / `mig`, p50/p95/p99 tail latency inflation, aggregate throughput gain, and predicted vs. actual slowdown).
 
-Next milestones: synthetic GPU validation suite + Phi-2 control workload (vLLM / PyTorch), RAG + RAGO configs, Multimodal NVDEC plugin, and dual-process co-location runner.
+## Documentation
+
+- [Plugin Authoring Guide](docs/PLUGIN_GUIDE.md): add a new workload in one file with zero harness edits.
+- [Hardware Experiment Runbook](docs/RUNBOOK.md): copy-paste commands for Google Colab Pro (NVIDIA T4 / A100) and Hot Aisle (AMD MI300X / ROCm).
+- [Progress Tracker](docs/PROGRESS.md), [Decisions Log](docs/DECISIONS.md), and [Learning Log](docs/LEARNING.md).
 
 ## Install
 
@@ -44,9 +52,11 @@ pip install -e ".[standard-amd]"
 
 ```bash
 iprof probe
+iprof plugins
 iprof validate
-iprof run path/to/sweep.toml
-iprof analyze path/to/run_dir
+iprof run configs/phi2_hf_t4.toml
+iprof analyze runs/phi2_hf_t4
+iprof colocate configs/colocate_demo.toml
 ```
 
 ### Python API

@@ -1,0 +1,38 @@
+# M7 GPU Co-location experiment testing Hypotheses H5 & H6:
+# Online LLM decode (GPU DRAM BW) co-located with CPU/storage RAG retrieval under CUDA MPS.
+# Switch sharing_mode between "time_slicing", "mps", and "mig" to compare isolation mechanisms.
+output_dir = "runs/colocate_rag_mps"
+sharing_mode = "mps"
+tier = "TIER_0"
+page_cache_state = "warm"
+mps_pipe_dir = "/tmp/nvidia-mps"
+
+[tenant_a]
+tenant_id = "phi2_decode"
+workload = "base_llm"
+repetitions = 10
+focus_stage = "decode"
+
+[tenant_a.params]
+model = "microsoft/phi-2"
+backend = "hf"
+dtype = "float16"
+batch_size = 1
+prompt_len = 512
+decode_tokens = 64
+
+[tenant_b]
+tenant_id = "rag_host_index"
+workload = "rag"
+repetitions = 10
+focus_stage = "vector_search"
+
+[tenant_b.params]
+paradigm = "hyperscale"
+backend = "torch"
+index_device = "cpu"
+index_size = 50000
+embed_dim = 768
+retrieval_mode = "local"
+batch_size = 4
+decode_tokens = 16
