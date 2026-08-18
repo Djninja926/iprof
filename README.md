@@ -34,10 +34,12 @@ Before profiling real models, the harness checks itself against synthetic kernel
 
 Measured with `microsoft/phi-2` (`batch_size=1`, `prompt_len=512`, `decode_tokens=64`, single-process PyTorch/HF). Tier 0 supplies timing and energy; Tier 1 CUPTI supplies kernel and idle-gap attribution across 141,186 CUDA kernels, 459 transfers, and 100,748 idle gaps.
 
-| Stage | Tier 0 Wall (ms) | Energy / Token | Roofline Placement | Dominant Kernels (Tier 1) |
+| Stage (Backend) | Tier 0 Wall (ms) | Energy / Token | Roofline Placement | Dominant Kernels (Tier 1) |
 | --- | --- | --- | --- | --- |
-| `prefill` (512 tok) | 184.3 (warm) / 623.2 (with cold rep 0) | 0.043 J/tok | `compute_bound` (AI = 512.0, 19.23 TF) | 68.8% GEMM (`turing_fp16_s1688gemm`), 19.2% elementwise, 6.0% FMHA |
-| `decode` (64 tok) | 2119.2 (33.1 ms/tok) | 2.183 J/tok | `memory_bound` (AI = 1.00, 162.8 GB/s, 50.9% peak) | 82.8% GEMV (`internal::gemvx::kernel`), 6.5% copy, 5.5% FMHA |
+| `prefill` (HF, 512 tok) | 184.3 (warm) / 623.2 (cold rep 0) | 0.043 J/tok | `compute_bound` (AI = 512.0, 19.23 TF) | 68.8% GEMM (`turing_fp16_s1688gemm`), 19.2% elementwise, 6.0% FMHA |
+| `decode` (HF, 64 tok) | 2119.2 (33.1 ms/tok) | 2.183 J/tok | `memory_bound` (AI = 1.00, 162.8 GB/s, 50.9% peak) | 82.8% GEMV (`internal::gemvx::kernel`), 6.5% copy, 5.5% FMHA |
+| `prefill` (vLLM 0.36 eager, 512 tok) | 701.6 (1.37 ms/tok) | 0.054 J/tok | `compute_bound` (AI = 512.0) | `TRITON_ATTN` + fused `qkv_proj` (no FA2 on SM 7.5) |
+| `decode` (vLLM 0.36 eager, 64 tok) | 3669.9 net / 4371.5 gross (57.3 ms/tok) | 3.922 J/tok | `memory_bound` (AI = 1.00) | 41.8x per-token latency gap, 72.7x energy/token gap |
 
 Two things stood out immediately in the raw data:
 
