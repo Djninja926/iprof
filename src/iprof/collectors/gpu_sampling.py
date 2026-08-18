@@ -300,7 +300,11 @@ class AmdSamplingCollector(SamplingCollector):
         try:
             pwr = amdsmi.amdsmi_get_power_info(dev)
             if isinstance(pwr, dict):
-                w = pwr.get("average_socket_power") or pwr.get("current_socket_power")
+                w = pwr.get("average_socket_power")
+                if w in (None, "N/A"):
+                    w = pwr.get("current_socket_power")
+                if w in (None, "N/A"):
+                    w = pwr.get("socket_power")
                 if w not in (None, "N/A"):
                     out["gpu_power_w"] = float(w)
         except Exception:  # noqa: BLE001

@@ -374,6 +374,35 @@ def test_amd_gpu_memory_collector_mib_conversion(tmp_path: Path):
     assert rec.gpu_alloc_high_water_bytes is None
 
 
+def test_amd_sampling_handles_na_average_socket_power(tmp_path: Path):
+    """Regression for ROCm 10.2 MI300X: average_socket_power='N/A' must fall back
+    to current_socket_power rather than short-circuiting on truthy 'N/A'."""
+    from iprof.collectors import AmdSamplingCollector
+
+    fake_amdsmi = SimpleNamespace(
+        AmdSmiClkType=SimpleNamespace(SYS=0, MEM=1),
+        AmdSmiTemperatureType=SimpleNamespace(EDGE=0),
+        AmdSmiTemperatureMetric=SimpleNamespace(CURRENT=0),
+        amdsmi_init=lambda: None,
+        amdsmi_shut_down=lambda: None,
+        amdsmi_get_processor_handles=lambda: ["gpu0"],
+        amdsmi_get_power_info=lambda dev: {
+            "socket_power": 148,
+            "current_socket_power": 148,
+            "average_socket_power": "N/A",
+        },
+        amdsmi_get_clock_info=lambda dev, clk: {"clk": 2100 if clk == 0 else 1300},
+        amdsmi_get_temp_metric=lambda dev, t, m: 42.0,
+    )
+    ctx = _make_ctx(tmp_path, {Capability.ROCM_SMI})
+    col = AmdSamplingCollector(ctx, amdsmi_mod=fake_amdsmi, start_thread=False)
+    col.run_start()
+    pt = col.sample_now()
+    col.run_end()
+    assert pt is not None
+    assert pt.metrics["gpu_power_w"] == pytest.approx(148.0)
+
+
 # ---------------------------------------------------------------------------
 # 6. NvmlSamplingCollector (throttle bitmask, RX->H2D / TX->D2H, power priority)
 # ---------------------------------------------------------------------------

@@ -287,9 +287,18 @@ def _run_gpu_checks(
         dst.copy_(src)
     torch.cuda.synchronize()
 
+    # Auto-scale GEMM iterations so the timed stage lasts >= ~150 ms even on
+    # ultra-fast GPUs (e.g. MI300X / H100 where 30x 4096^3 finishes in ~6 ms).
+    t_cal = time.monotonic_ns()
+    for _ in range(5):
+        _ = torch.matmul(a, b)
+    torch.cuda.synchronize()
+    one_iter_s = max(1e-6, ((time.monotonic_ns() - t_cal) / 1e9) / 5.0)
+    eff_gemm_iters = max(gemm_iters, min(800, int(0.16 / one_iter_s)))
+
     # ---- Raw uninstrumented GEMM baseline (for Tier 0 & Tier 1 overhead) ----
     t0 = time.monotonic_ns()
-    for _ in range(gemm_iters):
+    for _ in range(eff_gemm_iters):
         _ = torch.matmul(a, b)
     torch.cuda.synchronize()
     raw_gemm_s = (time.monotonic_ns() - t0) / 1e9
@@ -309,7 +318,7 @@ def _run_gpu_checks(
             ev_s = torch.cuda.Event(enable_timing=True)
             ev_e = torch.cuda.Event(enable_timing=True)
             ev_s.record()
-            for _ in range(gemm_iters):
+            for _ in range(eff_gemm_iters):
                 _ = torch.matmul(a, b)
             ev_e.record()
             torch.cuda.synchronize()
@@ -332,8 +341,8 @@ def _run_gpu_checks(
     pwr_rec = stages["steady_power"]
 
     # Analytical ground truth for GEMM & D2D copy
-    gemm_flops = 2.0 * (gemm_size ** 3) * gemm_iters
-    gemm_bytes = 3 * (gemm_size ** 2) * 2 * gemm_iters
+    gemm_flops = 2.0 * (gemm_size ** 3) * eff_gemm_iters
+    gemm_bytes = 3 * (gemm_size ** 2) * 2 * eff_gemm_iters
     gemm_est = AnalyticalEstimate(
         mode="prefill",
         flops=gemm_flops,
@@ -427,7 +436,7 @@ def _run_gpu_checks(
         )
         with run_t1:
             with run_t1.stage("gemm_fp16", phase=Phase.ONLINE):
-                for _ in range(gemm_iters):
+                for _ in range(eff_gemm_iters):
                     _ = torch.matmul(a, b)
                 torch.cuda.synchronize()
         t1_rec = read_stages(t1_dir / "stages.parquet")[0]

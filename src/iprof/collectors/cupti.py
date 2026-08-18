@@ -144,10 +144,18 @@ class CuptiCollector(Collector):
             tier=self.ctx.tier,
             min_gap_us=self._min_gap_us,
         )
+        detected_vendor = (
+            Vendor.AMD
+            if (
+                Capability.GPU_AMD in self.ctx.capabilities
+                and Capability.GPU_NVIDIA not in self.ctx.capabilities
+            )
+            else Vendor.NVIDIA
+        )
         apply_trace_to_stage_records(
             self._parsed,
             self._stage_records,
-            vendor=Vendor.NVIDIA,
+            vendor=detected_vendor,
         )
 
     def collect_kernels(self) -> list[KernelRecord]:
