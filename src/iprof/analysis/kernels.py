@@ -68,7 +68,7 @@ _ELEMENTWISE_RE = re.compile(
 )
 
 _GEMM_RE = re.compile(
-    r"(gemm|cutlass|cublas|nvjet|rocblas|"
+    r"(gemm|cutlass|cublas|nvjet|rocblas|hipblaslt|cijk_|devicegemm|"
     r"turing_fp16|volta_fp16|ampere_fp16|ampere_bf16|hopper_fp16|ada_fp16|"
     r"sm75_xmma|sm80_xmma|sm89_xmma|sm90_xmma|xmma_gemm|sgemm|hgemm|bgemm|dgemm)",
     re.IGNORECASE,

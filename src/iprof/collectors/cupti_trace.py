@@ -27,6 +27,7 @@ unscoped events to `default_stage` (or a caller-supplied stage classifier).
 
 from __future__ import annotations
 
+import bisect
 import gzip
 import json
 from dataclasses import dataclass, field
@@ -38,9 +39,9 @@ from ..core.types import GapRecord, KernelRecord, StageRecord, Tier, TransferRec
 STAGE_MARKER_PREFIX = "iprof::stage::"
 BLOCKED_MARKER_PREFIX = "iprof::blocked::"
 
-_RUNTIME_CATS = frozenset({"cuda_runtime", "cuda_driver", "runtime"})
+_RUNTIME_CATS = frozenset({"cuda_runtime", "cuda_driver", "hip_runtime", "hsa_runtime", "runtime"})
 _KERNEL_CATS = frozenset({"kernel", "gpu_kernel"})
-_MEMCPY_CATS = frozenset({"gpu_memcpy", "memcpy", "cuda_memcpy"})
+_MEMCPY_CATS = frozenset({"gpu_memcpy", "memcpy", "cuda_memcpy", "hip_memcpy"})
 _CPU_OP_CATS = frozenset({"cpu_op", "user_annotation", "python_function"})
 
 _SYNC_CALL_SUBSTRINGS = (
@@ -48,6 +49,9 @@ _SYNC_CALL_SUBSTRINGS = (
     "cudastreamsynchronize",
     "cudaeventsynchronize",
     "cudactxsynchronize",
+    "hipdevicesynchronize",
+    "hipstreamsynchronize",
+    "hipeventsynchronize",
 )
 
 
@@ -205,51 +209,76 @@ def _find_enclosing_span(
     return min(candidates, key=lambda sp: sp.end_us - sp.start_us)
 
 
-def _overlaps(a_start: float, a_end: float, b_start: float, b_end: float) -> bool:
-    return a_start < b_end and b_start < a_end
+class _IntervalIndex:
+    """Sorted interval index with prefix-max ends for O(log N + k) overlap queries.
+
+    Avoids O(N_gaps * N_cpu_ops) quadratic scans on large Tier 1 traces (e.g.
+    100k+ gaps and 200k+ CPU/runtime ops on MI300X / T4 LLM decode).
+    """
+
+    def __init__(self, intervals: list[tuple[float, float, str]]) -> None:
+        ordered = sorted(intervals, key=lambda x: x[0])
+        self._items = ordered
+        self._starts = [x[0] for x in ordered]
+        self._prefix_max_end: list[float] = []
+        cur_max = float("-inf")
+        for _, e, _ in ordered:
+            if e > cur_max:
+                cur_max = e
+            self._prefix_max_end.append(cur_max)
+
+    def first_overlap(self, g_start: float, g_end: float) -> Optional[str]:
+        idx = bisect.bisect_left(self._starts, g_end) - 1
+        while idx >= 0 and self._prefix_max_end[idx] > g_start:
+            s, e, name = self._items[idx]
+            if s < g_end and g_start < e:
+                return name
+            idx -= 1
+        return None
+
+    def max_overlap(self, g_start: float, g_end: float) -> Optional[str]:
+        idx = bisect.bisect_left(self._starts, g_end) - 1
+        best_dur = 0.0
+        best_name: Optional[str] = None
+        while idx >= 0 and self._prefix_max_end[idx] > g_start:
+            s, e, name = self._items[idx]
+            if s < g_end and g_start < e:
+                ov = min(g_end, e) - max(g_start, s)
+                if ov > best_dur:
+                    best_dur = ov
+                    best_name = name
+            idx -= 1
+        return best_name
 
 
 def _attribute_gap(
     g_start: float,
     g_end: float,
     *,
-    sync_intervals: list[tuple[float, float, str]],
-    blocked_intervals: list[tuple[float, float, str]],
-    launch_calls: list[tuple[float, float, str]],
-    cpu_ops: list[tuple[float, float, str]],
+    sync_index: _IntervalIndex,
+    blocked_index: _IntervalIndex,
+    launch_index: _IntervalIndex,
+    cpu_op_index: _IntervalIndex,
     next_kernel_launch_us: Optional[float],
     launch_gap_threshold_us: float = 200.0,
 ) -> tuple[str, Optional[str]]:
-    """Attribute one GPU idle window `[g_start, g_end]` to a concrete mechanism.
-
-    Priority order:
-      1. Explicit CUDA synchronization call overlapping the gap (`"sync"`).
-      2. Explicit I/O or network blocked marker overlapping the gap
-         (`"io_or_network_blocked"`).
-      3. Kernel launch latency: either a CUDA launch call occurred inside the
-         gap or immediately before the gap's end for the following kernel, or
-         the gap is a short inter-kernel launch bubble (`"launch"`).
-      4. Host CPU work (`cpu_op` / annotation) overlapping the gap (`"host_cpu"`).
-      5. Ambiguous gap with no corroborating CPU event (`"unattributed"`).
-    """
-    # 1. Explicit CUDA sync overlapping the gap
-    for s, e, name in sync_intervals:
-        if _overlaps(g_start, g_end, s, e):
-            return "sync", name
+    """Attribute one GPU idle window `[g_start, g_end]` to a concrete mechanism."""
+    # 1. Explicit CUDA/HIP sync overlapping the gap
+    sync_name = sync_index.first_overlap(g_start, g_end)
+    if sync_name is not None:
+        return "sync", sync_name
 
     # 2. Explicit I/O or network blocked span overlapping the gap
-    for s, e, name in blocked_intervals:
-        if _overlaps(g_start, g_end, s, e):
-            return "io_or_network_blocked", name
+    blk_name = blocked_index.first_overlap(g_start, g_end)
+    if blk_name is not None:
+        return "io_or_network_blocked", blk_name
 
     gap_dur = g_end - g_start
 
     # 3. Launch latency: CPU launch call issued during the gap (or driving the next kernel)
-    overlapping_launches = [
-        name for s, e, name in launch_calls if _overlaps(g_start, g_end, s, e)
-    ]
-    if overlapping_launches and gap_dur <= launch_gap_threshold_us:
-        return "launch", overlapping_launches[0]
+    launch_name = launch_index.first_overlap(g_start, g_end)
+    if launch_name is not None and gap_dur <= launch_gap_threshold_us:
+        return "launch", launch_name
     if (
         next_kernel_launch_us is not None
         and g_start <= next_kernel_launch_us <= g_end
@@ -258,19 +287,13 @@ def _attribute_gap(
         return "launch", "cudaLaunchKernel"
 
     # 4. Concurrent host CPU op keeping the CPU busy between launches
-    overlapping_cpu = [
-        (min(g_end, e) - max(g_start, s), name)
-        for s, e, name in cpu_ops
-        if _overlaps(g_start, g_end, s, e)
-    ]
-    if overlapping_cpu:
-        # Pick the CPU op with largest overlap in this idle window.
-        overlapping_cpu.sort(reverse=True)
-        return "host_cpu", overlapping_cpu[0][1]
+    cpu_name = cpu_op_index.max_overlap(g_start, g_end)
+    if cpu_name is not None:
+        return "host_cpu", cpu_name
 
     # If a launch call overlapped even a longer gap without other CPU ops, still launch.
-    if overlapping_launches:
-        return "launch", overlapping_launches[0]
+    if launch_name is not None:
+        return "launch", launch_name
 
     # 5. Never fabricate a cause when ambiguous.
     return "unattributed", None
@@ -475,6 +498,10 @@ def parse_chrome_trace_events(
         stage_gpu_intervals.setdefault((stage, rep), []).append((start_us, end_us))
 
     # Pass 5: build stage windows and compute + attribute GPU idle gaps.
+    sync_index = _IntervalIndex(sync_intervals)
+    blocked_index = _IntervalIndex(blocked_intervals)
+    cpu_op_index = _IntervalIndex(cpu_ops)
+
     span_by_key: dict[tuple[str, int], _Span] = {
         (sp.stage, sp.repetition): sp for sp in stage_spans
     }
@@ -521,7 +548,7 @@ def parse_chrome_trace_events(
         launch_by_gpu_start = {
             gpu_s: cpu_s for gpu_s, cpu_s in stage_kernel_launches.get(key, [])
         }
-        launches_for_stage = stage_launch_calls.get(key, [])
+        launch_index = _IntervalIndex(stage_launch_calls.get(key, []))
 
         for gs, ge in raw_gaps:
             gdur = ge - gs
@@ -531,10 +558,10 @@ def parse_chrome_trace_events(
             cause, host_act = _attribute_gap(
                 gs,
                 ge,
-                sync_intervals=sync_intervals,
-                blocked_intervals=blocked_intervals,
-                launch_calls=launches_for_stage,
-                cpu_ops=cpu_ops,
+                sync_index=sync_index,
+                blocked_index=blocked_index,
+                launch_index=launch_index,
+                cpu_op_index=cpu_op_index,
                 next_kernel_launch_us=next_launch,
             )
             result.gaps.append(

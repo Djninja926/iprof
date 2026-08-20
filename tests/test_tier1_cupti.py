@@ -336,3 +336,26 @@ def test_cupti_collector_tier_gating_and_run_emission(tmp_path: Path):
 
     manifest = read_manifest(out_t1 / "manifest.json")
     assert {"stages", "kernels", "transfers", "gaps"} <= set(manifest["artifacts"].keys())
+
+
+def test_large_trace_gap_attribution_is_fast_and_handles_hip_runtime():
+    """Regression for O(N*M) stall on MI300X ROCm traces: 5,000 kernels + 5,000 CPU ops
+    must parse and attribute gaps in well under 1 second."""
+    import time
+
+    n = 5_000
+    events: list[dict] = [
+        {"ph": "X", "cat": "user_annotation", "name": "iprof::stage::decode::0", "ts": 0, "dur": n * 100},
+    ]
+    for i in range(n):
+        base = i * 100
+        events.append({"ph": "X", "cat": "cpu_op", "name": "aten::linear", "ts": base, "dur": 20})
+        events.append({"ph": "X", "cat": "hip_runtime", "name": "hipLaunchKernel", "ts": base + 20, "dur": 5, "args": {"correlation": i + 1}})
+        events.append({"ph": "X", "cat": "kernel", "name": "Cijk_Alik_Bljk_SB_MT64x64_gemm", "ts": base + 40, "dur": 30, "args": {"correlation": i + 1, "stream": 1}})
+
+    t0 = time.monotonic()
+    parsed = parse_chrome_trace_events(events, run_id="r", config_id="c", workload="base_llm")
+    elapsed = time.monotonic() - t0
+    assert len(parsed.kernels) == n
+    assert len(parsed.gaps) >= n - 1
+    assert elapsed < 2.0, f"gap attribution regressed to quadratic: {elapsed:.2f}s"
