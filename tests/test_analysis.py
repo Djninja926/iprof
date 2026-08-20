@@ -103,6 +103,10 @@ def test_kernel_classifier_and_prefill_vs_decode_breakdown():
     assert classify_kernel_name("vllm::rms_norm_kernel") == "norm"
     assert classify_kernel_name("vllm::reshape_and_cache_kernel") == "copy"
     assert classify_kernel_name("vectorized_elementwise_kernel_gelu") == "elementwise"
+    # Real AMD MI300X ROCm/Tensile + AOTriton kernel names
+    assert classify_kernel_name("Cijk_Alik_Bljk_HHS_BH_Bias_HA_S_SAV_UserArgs_MT128x80x128_MI16x16x1") == "gemm"
+    assert classify_kernel_name("Cijk_Alik_Bljk_HHS_BH_Bias_HA_S_SAV_UserArgs_MT16x16x512_MI16x16x1") == "gemv"
+    assert classify_kernel_name("attn_fwd.kd") == "attention"
 
     kernels = [
         # Prefill: 860 us GEMM, 80 us attention, 40 us elementwise, 20 us norm -> 86% GEMM

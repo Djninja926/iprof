@@ -200,3 +200,27 @@ All 7 validation gates passed on the first run:
   - vLLM V1 forks `EngineCore` by default, which crashes with `Cannot re-initialize CUDA in forked subprocess` if the parent already initialized CUDA during capability/memory probing. Setting `VLLM_WORKER_MULTIPROC_METHOD=spawn` fixes it.
   - vLLM V1 enables `enable_prefix_caching=True` by default, which skips prefill on repeated identical prompts; setting `enable_prefix_caching=False` keeps prefill measurements honest.
   - On T4 (Turing SM 7.5), leaving `enforce_eager=False` caused vLLM 0.36.0 to spend 22 minutes (`1366.5 s`, `13,983 J`) running `torch.compile` and capturing 51 CUDA graphs during `model_load`. With `enforce_eager=True`, vLLM loaded in `78.4 s` and completed cleanly (`prefill = 701.6 ms` = `1.37 ms/tok` at `0.054 J/tok`; net `decode = 3669.9 ms` = `57.3 ms/tok` at `3.922 J/tok`, giving a `41.8x` per-token latency gap and `72.7x` energy/token gap). Note that on SM 7.5, vLLM falls back from FlashAttention-2 to `TRITON_ATTN`, making eager vLLM slower per token than PyTorch HF (`57.3` vs. `33.1 ms/tok`).
+
+---
+
+## Second Real GPU Run Notes (Hot Aisle AMD Instinct MI300X, ROCm 10.2)
+
+### 28. Empirical AMD MI300X validation, Phi-2 launch-overhead discovery, and Hypothesis H6 confirmation
+- **M2 hardware validation (all 7/7 gates passed, 65/65 tests passed on ROCm 10.2)**:
+  - FP16 GEMM: `569.8 TFLOP/s` (4K, auto-scaled iterations) and `605.1 TFLOP/s` (8K, `46.3%` of 1307 TF peak).
+  - D2D copy: `3,877` to `3,910 GB/s` (`73.8%` of 5300 GB/s HBM3 peak).
+  - Energy agreement: `amdsmi` accumulator `3857.68 J` vs. trapezoidal 20 ms watt integral `3828.25 J` (`0.8%` error).
+  - Timing accuracy: `166.44 ms` vs. `166.23 ms` GPU events (`0.12%` error).
+  - Tier 0 overhead: `+1.72%` (`163.62 ms` raw vs. `166.44 ms` Tier 0, hitting the `< 2%` design target).
+- **Why batch-1 HF Phi-2 decode on MI300X landed `latency_or_launch_bound` (confirming Hypothesis H2)**:
+  - Even though MI300X has `16.6x` more HBM bandwidth than a T4 (`5300` vs. `320 GB/s`), batch-1 eager HF decode only ran `2.0x` faster (`16.5` vs. `33.1 ms/tok`), achieving just `6.0%` of peak bandwidth (`316.5 GB/s`) and burning `5.647 J/tok` (`190.3x` more energy/token than prefill's `0.030 J/tok`, with a `353.6x` per-token latency gap).
+  - Tier 1 ROCm tracing (`135,168` kernels, `125,510` idle gaps) explained why: `1762 ms` of `2159 ms` (**81.6%**) of decode wall time was GPU idle waiting on Python CPU kernel launches.
+  - Real MI300X kernel names observed: Tensile fat tiles (`Cijk_..._MT192x128x64`) in prefill, skinny `N=16` Tensile tiles (`Cijk_..._MT16x16x512`) in decode, and AOTriton `attn_fwd.kd` (`7.1%` prefill, `15.1%` decode).
+- **MI300X dual-process co-location (`phi2_decode` + `rag_host_index`, time-slicing) confirms Hypothesis H6**:
+  - Aggregate throughput gain: `1.51x`.
+  - `phi2_decode` saw zero slowdown (`1119 ms` -> `1058 ms`, `0.95x`), while `rag_host_index` slowed `2.20x` (`6.44 ms` -> `14.17 ms`).
+  - Linear vector model predicted `1.00x` slowdown vs. `2.20x` actual max slowdown (H6 gap = `+1.20x`), exposing unmodeled host CPU/cache contention from eager PyTorch dispatching 130k kernels/sec.
+- **ROCm 10.2 bugs caught and fixed**:
+  - `amdsmi_get_power_info()` returned `average_socket_power = 'N/A'` alongside `current_socket_power = 148`; Python's `or` short-circuited on truthy `'N/A'` until fixed with an explicit `in (None, 'N/A')` check.
+  - Quadratic `O(N_gaps * N_cpu_ops)` gap attribution stalled >10 minutes on 125k MI300X gaps; replaced with a sorted `bisect` + prefix-max `_IntervalIndex` (`O(N log M)`), cutting parse time to <1 second.
+  - Default `30 x 4096^3` GEMM finished in `6.85 ms` on MI300X, making ~1 ms of `amdsmi` snapshots look like 21% overhead; auto-scaling `gemm_iters` to target >= 160 ms fixed it across all GPU speed tiers.

@@ -38,13 +38,14 @@ KERNEL_CATEGORIES: tuple[str, ...] = (
 _GEMV_RE = re.compile(
     r"(gemv|splitk_?reduce|matmul_vec|matvec|mv_kernel|"
     r"nvjet_[a-z]+_\d+x8_|nvjet_[a-z]+_8x\d+|"
+    r"cijk_.*_mt\d+x(?:1|8|16)x|"
     r"cublas.*[shdc]gemv|gemvx|gemmk1|dequantize_gemv|"
     r"marlin_gemv|awq_gemv|gptq_gemv)",
     re.IGNORECASE,
 )
 
 _ATTENTION_RE = re.compile(
-    r"(flash_fwd|flash_bwd|flash_attn|fmha|paged_attention|"
+    r"(flash_fwd|flash_bwd|flash_attn|attn_fwd|fmha|paged_attention|"
     r"xformers|sdpa|scaled_dot_product|attention_kernel|triton_attn)",
     re.IGNORECASE,
 )
