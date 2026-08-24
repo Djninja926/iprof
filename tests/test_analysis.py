@@ -64,6 +64,10 @@ def test_hardware_registry_lookup_and_ridge_points():
     assert t4 is not None and t4.key == "t4"
     assert t4.ridge_point_fp16 == pytest.approx(65e12 / 320e9)
 
+    l4 = lookup_gpu_spec("NVIDIA L4")
+    assert l4 is not None and l4.key == "l4"
+    assert l4.ridge_point_fp16 == pytest.approx(121e12 / 300e9)
+
     rtx = lookup_gpu_spec("NVIDIA GeForce RTX 4090")
     assert rtx is not None and rtx.key == "rtx_4090"
 

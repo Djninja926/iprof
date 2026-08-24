@@ -225,3 +225,37 @@ All 7 validation gates passed on the first run:
   - `amdsmi_get_power_info()` returned `average_socket_power = 'N/A'` alongside `current_socket_power = 148`; Python's `or` short-circuited on truthy `'N/A'` until fixed with an explicit `in (None, 'N/A')` check.
   - Quadratic `O(N_gaps * N_cpu_ops)` gap attribution stalled >10 minutes on 125k MI300X gaps; replaced with a sorted `bisect` + prefix-max `_IntervalIndex` (`O(N log M)`), cutting parse time to <1 second.
   - Default `30 x 4096^3` GEMM finished in `6.85 ms` on MI300X, making ~1 ms of `amdsmi` snapshots look like 21% overhead; auto-scaling `gemm_iters` to target >= 160 ms fixed it across all GPU speed tiers.
+
+---
+
+## Third and Fourth GPU Run Notes (Google Colab NVIDIA L4 & NVIDIA A100-SXM4-80GB)
+
+### 29. NVIDIA L4 (Ada Lovelace, 24 GB GDDR6, 72 W, 300 GB/s): clean memory-bound decode and 1.92x MPS co-location
+- **M2 hardware validation (66/66 tests passed, all gates passed)**:
+  - FP16 GEMM: `52.87 TFLOP/s` (`43.7%` of 121 TF dense peak under 72 W cap).
+  - D2D copy: `230.1 GB/s` (`76.7%` of 300 GB/s GDDR6 peak).
+  - Energy agreement: `295.46 J` counter vs. `283.75 J` watt integral (`4.0%` error).
+  - Timing accuracy: `207.96 ms` vs. `207.78 ms` CUDA events (`0.09%` error).
+  - **Bug caught**: `NVIDIA L4` was missing from `GPU_SPECS` (`spec=none`), which dropped co-location vector coverage to `38%` until we added `"l4"` to `src/iprof/analysis/hardware.py`.
+- **Phi-2 (HF, `B=1, prompt_len=512, decode_tokens=64`) on L4**:
+  - Prefill: `61.91 ms` (`0.1209 ms/tok`, `0.01287 J/tok`, `43.93 TF` = `36.3%` of L4 peak, `compute_bound`), with `78.5%` GEMM kernels (`ampere_fp16_s1688gemm`, `cutlass_80_tensorop`, `ampere_fp16_s16816gemm`).
+  - Decode: `1987.12 ms` (`31.05 ms/tok`, `2.234 J/tok`, `169.3 GB/s` = `56.4%` of L4 peak, `memory_bound`), with `87.3%` `internal::gemvx::kernel` GEMV across `134,946` kernels.
+  - Per-token gap: `256.8x` latency/tok and `173.6x` energy/tok.
+  - Tier 1 CUPTI inflated decode `1.71x` (`1987` -> `3406 ms`, `1873 ms` GPU idle).
+- **L4 CUDA MPS co-location (`phi2_decode` + `rag_host_index`)**:
+  - Best co-location result across all four GPUs: **`1.92x`** aggregate throughput gain (`2.00x` ideal), `0.99x` decode slowdown (`1979` -> `1966 ms`, p99 unchanged at `2040 ms`), and `1.10x` RAG slowdown (`8.29` -> `9.12 ms`), giving a tiny `+0.10x` H6 gap.
+
+### 30. NVIDIA A100-SXM4-80GB (Ampere, 80 GB HBM2e, 400 W, 2039 GB/s): A100 mirrors MI300X on launch overhead
+- **M2 hardware validation (all 7/7 gates passed)**:
+  - FP16 GEMM: `219.0 TFLOP/s` (`70.2%` of 312 TF peak).
+  - D2D copy: `1,730 GB/s` (`84.8%` of 2039 GB/s HBM2e peak).
+  - Roofline separation PASS (ridge = `153.0 FLOP/B`); energy agreement `6.8%` (`712.43` vs. `664.07 J`); timing accuracy `1.00%` (`18.83` vs. `18.64 ms`); Tier 0 overhead **`+1.42%`** (`18.56 ms` raw vs. `18.83 ms` Tier 0).
+- **Phi-2 (HF, `B=1, prompt_len=512, decode_tokens=64`) on A100**:
+  - Prefill dropped to `41.51 ms` (`0.0811 ms/tok`, `0.00708 J/tok`, `73.46 TF` = `23.5%` peak, `compute_bound`, `62.2%` `ampere_fp16_s16816gemm`).
+  - Decode stayed at `2031.53 ms` (`31.74 ms/tok`, `2.879 J/tok`) despite A100 having `6.8x` more memory bandwidth than L4 (`2039` vs. `300 GB/s`). Achieved bandwidth was only `166.9 GB/s` (`8.2%` of peak, `latency_or_launch_bound`), widening the per-token gap to `391.5x` latency/tok and `406.7x` energy/tok.
+  - Tier 1 CUPTI (`139,232` kernels, `129,417` gaps) confirmed the exact same H2 launch wall seen on MI300X: **`2,919.9 ms` of `3,518.6 ms` (`83.0%`) of decode wall time was GPU idle** waiting on Python CPU kernel launches.
+  - **cuBLAS kernel dispatch quirk on Ampere SXM**: unlike T4 (`82.8%`) and L4 (`87.3%`), which used `internal::gemvx::kernel` for batch-1 decode, A100 cuBLAS dispatched split-K tensor-core GEMMs (`ampere_fp16_s16816gemm_fp16_64x64_sliced1x2` at `40.7%` and `128x64` at `14.4%`, `56.7%` total) with `0.0%` `gemvx`.
+- **A100 CUDA MPS co-location (`phi2_decode` + `rag_host_index`)**:
+  - Aggregate throughput gain: `1.66x`. `phi2_decode` barely moved (`1959` -> `1991 ms`, `1.02x` mean and `1.02x` p99), while `rag_host_index` slowed `1.47x` (`6.94` -> `10.21 ms`), giving an H6 gap of `+0.47x` from host CPU dispatch contention.
+- **Multimodal pinned memory speedup confirmed on both L4 and A100**:
+  - At `batch_size=4`, enabling `use_pinned_memory=True` sped up Tier 1 `preprocess` H2D copies by `1.73x` on L4 (`1.70` -> `0.98 ms`) and `1.65x` on A100 (`1.77` -> `1.07 ms`).

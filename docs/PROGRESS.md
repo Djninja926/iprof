@@ -2,7 +2,7 @@
 
 Current status against the design doc milestones (Section 14 of `docs/InferenceProfilingHarness_Design.md`) and the 8-phase build plan.
 
-Last updated: 2026-12-31
+Last updated: 2027-01-01
 
 ---
 
@@ -10,13 +10,13 @@ Last updated: 2026-12-31
 
 | Milestone | Scope | Status |
 |---|---|---|
-| **M1** | Instrumentation core (collectors, probe, runner, schema, manifest, sweep, CLI) | Complete (Phases 1-4 / M1a-M1d done) |
-| **M2** | Synthetic validation suite (compute, bandwidth, energy, roofline, timing, overhead) | Implemented (CPU verified; ready for Colab T4 & Hot Aisle MI300X runs) |
-| **M3** | Base LLM workload plugin (Phi-2 via vLLM / PyTorch, reproduce ~62x prefill/decode gap) | Implemented (vLLM + HF + synthetic verified; ready for GPU run) |
-| **M4** | RAG workload plugin (full stage decomposition + 4 RAGO paradigm configs) | Implemented (15 stages + 4 RAGO TOMLs verified) |
-| **M5** | RAG characterization sweep (batch, index, context, candidate grids) | Config ready (`configs/rag_sweep_m5.toml`, 64 cells x 2 tiers; ready for GPU run) |
-| **M6** | Multimodal LLM workload plugin (single-file modularity gate + NVDEC) | Implemented (zero-harness-edit gate passed) |
-| **M7** | Offline analysis suite (roofline, gaps, headroom, complementarity) & co-location experiment | Implemented (analysis engine + dual-process `iprof colocate` runner verified; ready for GPU run) |
+| **M1** | Instrumentation core (collectors, probe, runner, schema, manifest, sweep, CLI) | Complete (Phases 1-4 / M1a-M1d done; 66/66 tests passing across Windows, CUDA 13.0, ROCm 10.2) |
+| **M2** | Synthetic validation suite (compute, bandwidth, energy, roofline, timing, overhead) | Complete & validated on 4 GPUs (NVIDIA T4, L4, A100-80GB; AMD MI300X) |
+| **M3** | Base LLM workload plugin (Phi-2 via vLLM / PyTorch, prefill/decode gap + H2 launch wall) | Complete & validated on 4 GPUs (T4 HF + vLLM, L4 HF, A100 HF, MI300X B=1 & B=16) |
+| **M4** | RAG workload plugin (full stage decomposition + 4 RAGO paradigm configs) | Complete & verified on T4, L4, A100, and MI300X |
+| **M5** | RAG characterization sweep (batch, index, context, candidate grids) | Config ready (`configs/rag_sweep_m5.toml`, 64 cells x 2 tiers; ready for bare-metal A100 sweep) |
+| **M6** | Multimodal LLM workload plugin (single-file modularity gate + NVDEC + pinned H2D) | Complete & verified on T4, L4 (`1.73x` pinned H2D), A100 (`1.65x` pinned H2D), MI300X |
+| **M7** | Offline analysis suite (roofline, gaps, headroom, complementarity) & co-location experiment | Complete & validated on 4 GPUs (`1.51x - 1.92x` aggregate gain; H5 & H6 confirmed) |
 | **M8** | Documentation, results write-up, and lab handoff | Complete (`README.md`, `PLUGIN_GUIDE.md`, `RUNBOOK.md`, `LEARNING.md`, `DECISIONS.md`) |
 
 ---

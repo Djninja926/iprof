@@ -66,6 +66,17 @@ GPU_SPECS: dict[str, GpuSpec] = {
         tdp_w=70.0,
         aliases=("tesla t4", "nvidia t4"),
     ),
+    "l4": GpuSpec(
+        key="l4",
+        display_name="NVIDIA L4",
+        vendor=Vendor.NVIDIA,
+        peak_fp16_tflops=121.0,
+        peak_fp32_tflops=30.3,
+        peak_mem_bw_gb_s=300.0,
+        vram_bytes=24 * _GIB,
+        tdp_w=72.0,
+        aliases=("nvidia l4", "tesla l4", "l4"),
+    ),
     "rtx_4090": GpuSpec(
         key="rtx_4090",
         display_name="NVIDIA GeForce RTX 4090",
