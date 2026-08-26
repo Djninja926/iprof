@@ -242,6 +242,9 @@ All 7 validation gates passed on the first run:
   - Decode: `1987.12 ms` (`31.05 ms/tok`, `2.234 J/tok`, `169.3 GB/s` = `56.4%` of L4 peak, `memory_bound`), with `87.3%` `internal::gemvx::kernel` GEMV across `134,946` kernels.
   - Per-token gap: `256.8x` latency/tok and `173.6x` energy/tok.
   - Tier 1 CUPTI inflated decode `1.71x` (`1987` -> `3406 ms`, `1873 ms` GPU idle).
+- **Phi-2 (vLLM 0.36.0 eager, `enable_chunked_prefill=False`) on L4**:
+  - Unlike T4 (SM 7.5, `TRITON_ATTN`, `701.6 ms` prefill), L4 (SM 8.9) activates native FlashAttention-2 (`FLASH_ATTN`) + fused `qkv_proj`: prefill dropped **11.0x** to `63.86 ms` (`0.1247 ms/tok`, `0.00873 J/tok`, matching HF's `61.91 ms`).
+  - Decode took `2595.23 ms` raw (`2531.37 ms` net = `39.55 ms/tok`, `2.601 J/tok` net, `132.1 GB/s` = `44.0%` of L4 peak BW), giving a `317.1x` net (`325.1x` raw) per-token latency gap and `298.0x` net (`306.0x` raw) energy/token gap. With `enforce_eager=True` (no CUDA graphs), vLLM V1's EngineCore loop adds ~8.5 ms/token over HF eager decode (`39.55` vs. `31.05 ms/tok`).
 - **L4 CUDA MPS co-location (`phi2_decode` + `rag_host_index`)**:
   - Best co-location result across all four GPUs: **`1.92x`** aggregate throughput gain (`2.00x` ideal), `0.99x` decode slowdown (`1979` -> `1966 ms`, p99 unchanged at `2040 ms`), and `1.10x` RAG slowdown (`8.29` -> `9.12 ms`), giving a tiny `+0.10x` H6 gap.
 

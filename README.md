@@ -42,6 +42,8 @@ Measured with `microsoft/phi-2` (`prompt_len=512`, `decode_tokens=64`). Tier 0 s
 | T4 (vLLM 0.36 eager) | `decode` (64 tok) | 3669.9 net (57.3 ms/tok) | 3.922 J/tok | `memory_bound` (AI = 1.00) | 41.8x latency/tok gap, 72.7x energy/tok gap |
 | L4 (HF, B=1) | `prefill` (512 tok) | 61.9 (0.12 ms/tok) | 0.013 J/tok | `compute_bound` (43.93 TF, 36.3% peak) | 78.5% GEMM (`s1688`/`cutlass_80`/`s16816`), 11.0% elementwise, 7.2% copy |
 | L4 (HF, B=1) | `decode` (64 tok) | 1987.1 (31.05 ms/tok) | 2.234 J/tok | `memory_bound` (169.3 GB/s, 56.4% peak) | **87.3% GEMV** (`internal::gemvx::kernel`), 5.7% copy, 2.5% `flash_fwd_splitkv` |
+| L4 (vLLM 0.36 eager) | `prefill` (512 tok) | 63.9 (0.125 ms/tok) | 0.009 J/tok | `compute_bound` (41.6 TF, 34.4% peak) | `FLASH_ATTN` v2 + fused `qkv_proj` (11.0x faster prefill than T4 vLLM) |
+| L4 (vLLM 0.36 eager) | `decode` (64 tok) | 2531.4 net (39.55 ms/tok) | 2.601 J/tok | `memory_bound` (132.1 GB/s, 44.0% peak) | 317.1x net latency/tok gap (325.1x raw), 298.0x net J/tok gap |
 | A100-80GB (HF, B=1) | `prefill` (512 tok) | 41.5 (0.081 ms/tok) | 0.007 J/tok | `compute_bound` (73.46 TF, 23.5% peak) | 62.2% GEMM (`ampere_fp16_s16816gemm`), 18.5% elementwise, 12.4% copy |
 | A100-80GB (HF, B=1) | `decode` (64 tok) | 2031.5 (31.74 ms/tok) | 2.879 J/tok | `latency_or_launch_bound` (166.9 GB/s, **8.2% peak**) | 56.7% split-K GEMM (`64x64_sliced1x2`), 19.6% elem, 13.4% copy (**83.0% GPU idle**) |
 | MI300X (HF, B=1) | `prefill` (512 tok) | 21.0 (0.041 ms/tok) | 0.028 J/tok | `latency_or_launch_bound` (126.5 TF, 9.7% peak) | 56.7% Tensile GEMM (`MT192x128x64`), 25.2% elementwise, 7.1% `attn_fwd` |
